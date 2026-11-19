@@ -23,7 +23,8 @@ namespace OpencodeTray
     {
         Idle = 0,
         Working = 1,
-        Attention = 2
+        Attention = 2,
+        Quota = 3   // crediti opencode esauriti: icona rossa
     }
 
     internal sealed class StateUpdate
@@ -36,6 +37,8 @@ namespace OpencodeTray
         public string Sessions;
         public double Cost = double.NaN;
         public string ModelsLine;
+        // millisecondi cumulativi dal plugin: thinking|command|edit
+        public string Timing = string.Empty;
     }
 
     // Riga "provider|model|pricedAs|input|output|reasoning|cacheRead|cacheWrite|cost"
@@ -350,6 +353,7 @@ namespace OpencodeTray
         public static readonly Color IdleColor = ColorTranslator.FromHtml("#15181C");
         public static readonly Color WorkingColor = ColorTranslator.FromHtml("#22C55E");
         public static readonly Color AttentionColor = ColorTranslator.FromHtml("#FFC107");
+        public static readonly Color QuotaColor = ColorTranslator.FromHtml("#EF4444");
         public static readonly Color DimColor = ColorTranslator.FromHtml("#6B7280");
 
         private static readonly int[] Sizes = new int[] { 16, 20, 24, 32, 48, 256 };
@@ -622,6 +626,7 @@ namespace OpencodeTray
                 u.Cost = Json.ReadDouble(body, "cost", double.NaN);
                 u.ModelsLine = Json.Read(body, "models");
                 u.Sessions = Json.Read(body, "sessions");
+                u.Timing = Json.Read(body, "timing");
                 if (string.IsNullOrEmpty(u.State)) return "stato vuoto";
                 if (OnState != null) OnState(u);
                 return "ok " + u.State;
@@ -680,13 +685,14 @@ namespace OpencodeTray
 
         private TrayState _state = TrayState.Idle;
         private string _reason = string.Empty;
-        private Icon _iconIdle, _iconWorking, _iconAttention, _iconDim;
+        private string _timing = string.Empty;
+        private Icon _iconIdle, _iconWorking, _iconAttention, _iconQuota, _iconDim;
         private int _flashLeft;
         private bool _flashOn = true;
         private int _testUntil;
         private volatile bool _uiDirty = true;
 
-        private ToolStripMenuItem _statusItem, _costItem, _resetCostItem, _costInfoItem, _projectsItem,
+        private ToolStripMenuItem _statusItem, _costItem, _timeItem, _resetCostItem, _costInfoItem, _projectsItem,
             _balloonItem, _soundItem, _flashItem, _autostartItem;
         private TrayMessageWindow _messageWindow;
 
@@ -700,6 +706,7 @@ namespace OpencodeTray
             _iconIdle = LogoFactory.Create(LogoFactory.IdleColor);
             _iconWorking = LogoFactory.Create(LogoFactory.WorkingColor);
             _iconAttention = LogoFactory.Create(LogoFactory.AttentionColor);
+            _iconQuota = LogoFactory.Create(LogoFactory.QuotaColor);
             _iconDim = LogoFactory.Create(LogoFactory.DimColor);
 
             WriteIconFile();
@@ -789,6 +796,11 @@ namespace OpencodeTray
             _costItem.Enabled = false;
             menu.Items.Add(_costItem);
 
+            // tempo cumulativo: modello (thinking), comandi, modifiche ai file (percentuali)
+            _timeItem = new ToolStripMenuItem("tempo: thinking 0% - comando 0% - edit 0%");
+            _timeItem.Enabled = false;
+            menu.Items.Add(_timeItem);
+
             _projectsItem = new ToolStripMenuItem("OpenCode instances");
             _projectsItem.Enabled = true;
             menu.Items.Add(_projectsItem);
@@ -849,6 +861,28 @@ namespace OpencodeTray
             _notify.ContextMenuStrip = menu;
         }
 
+        // percentuale di una categoria sul totale dei tre tempi
+        private static string Pct(long part, long total)
+        {
+            if (total <= 0) return "0%";
+            return Convert.ToInt32(Math.Round(100.0 * part / total)) + "%";
+        }
+
+        // "thinkingMs|commandMs|editMs" -> riga tempo in percentuali
+        private static string TimingLabel(string raw)
+        {
+            long t = 0, c = 0, e = 0;
+            if (!string.IsNullOrEmpty(raw))
+            {
+                string[] f = raw.Split('|');
+                if (f.Length > 0) long.TryParse(f[0], out t);
+                if (f.Length > 1) long.TryParse(f[1], out c);
+                if (f.Length > 2) long.TryParse(f[2], out e);
+            }
+            long total = t + c + e;
+            return "tempo: thinking " + Pct(t, total) + " - comando " + Pct(c, total) + " - edit " + Pct(e, total);
+        }
+
         private void RefreshMenu()
         {
             _balloonItem.Checked = _settings.Balloon;
@@ -871,6 +905,7 @@ namespace OpencodeTray
 
             _statusItem.Text = "stato: " + StateLabel(_state) + " - " + live + " istanze opencode";
             _costItem.Text = "opencode: ca. " + Money(totalCost);
+            _timeItem.Text = TimingLabel(_timing);
 
             // elenco delle istanze (progetti): quale sta lavorando, quale e' fermo
             _projectsItem.DropDownItems.Clear();
@@ -1206,6 +1241,7 @@ namespace OpencodeTray
 
         private static string StateLabel(TrayState s)
         {
+            if (s == TrayState.Quota) return "rossa, crediti esauriti";
             if (s == TrayState.Working) return "verde, sta lavorando";
             if (s == TrayState.Attention) return "gialla, in attesa";
             return "nera, inattivo";
@@ -1213,6 +1249,7 @@ namespace OpencodeTray
 
         private static string StateLabelShort(TrayState s)
         {
+            if (s == TrayState.Quota) return "crediti esauriti";
             if (s == TrayState.Working) return "sta lavorando";
             if (s == TrayState.Attention) return "in attesa";
             return "inattivo";
@@ -1300,6 +1337,7 @@ namespace OpencodeTray
 
         private static TrayState ParseState(string s)
         {
+            if (s == "quota") return TrayState.Quota;
             if (s == "working") return TrayState.Working;
             if (s == "attention") return TrayState.Attention;
             return TrayState.Idle;
@@ -1330,6 +1368,7 @@ namespace OpencodeTray
         // ------------------------------------------------------------ stato
         private void OnStateReceived(StateUpdate u)
         {
+            if (!string.IsNullOrEmpty(u.Timing)) _timing = u.Timing;
             List<SessionUpdate> updates = ParseSessions(u.Sessions);
             long now = Environment.TickCount;
 
@@ -1515,6 +1554,8 @@ namespace OpencodeTray
             Icon ico;
             if (_flashLeft > 0)
                 ico = _flashOn ? _iconAttention : _iconDim;
+            else if (_state == TrayState.Quota)
+                ico = _iconQuota;
             else if (_state == TrayState.Attention)
                 ico = _iconAttention;
             else if (_state == TrayState.Working)
@@ -1533,7 +1574,8 @@ namespace OpencodeTray
         private string BuildTooltip()
         {
             string head;
-            if (_state == TrayState.Attention) head = "ATTENZIONE";
+            if (_state == TrayState.Quota) head = "CREDITI ESAURITI";
+            else if (_state == TrayState.Attention) head = "ATTENZIONE";
             else if (_state == TrayState.Working) head = "sta lavorando";
             else head = "inattivo";
             string text = "opencode: " + head;
@@ -1659,6 +1701,7 @@ namespace OpencodeTray
                 try { if (_iconIdle != null) _iconIdle.Dispose(); } catch { }
                 try { if (_iconWorking != null) _iconWorking.Dispose(); } catch { }
                 try { if (_iconAttention != null) _iconAttention.Dispose(); } catch { }
+                try { if (_iconQuota != null) _iconQuota.Dispose(); } catch { }
                 try { if (_iconDim != null) _iconDim.Dispose(); } catch { }
             }
             base.Dispose(disposing);

@@ -7,6 +7,7 @@ at the bottom right) that shows at a glance what opencode is doing.
 | --- | --- | --- |
 | working (model or tool running) | `O` with broken square | **green** |
 | needs your response (question, permission, error, retry) | `O` with broken square | **yellow** |
+| opencode credits exhausted (free usage limit reached) | `O` with broken square | **red** |
 | finished writing, waiting for your next message | `O` with broken square | **black** |
 
 The "strange" component inside the `O` is a square with interrupted outline.
@@ -132,6 +133,7 @@ opens with `cost-info-window.py` (see `gnome-extension/README.md`).
 | --- | --- |
 | status: … | current status + number of active opencode instances |
 | opencode: ca. …$ | cost estimate (how much you would pay if the model were not free) |
+| tempo: thinking / comando / edit | cumulative time of the model, shell commands and file edits |
 | OpenCode instances (N) | list of projects: which is working, which is blocked waiting |
 | Reset cost count | resets cost counting (estimate restarts from zero) |
 | Cost info (model - token) | window with estimate per project/model and weekly projection |
@@ -141,6 +143,16 @@ opens with `cost-info-window.py` (see `gnome-extension/README.md`).
 | Start with Windows | creates/removes shortcut in Startup folder |
 | Open opencode config / installation / tray config | opens folders |
 | Exit | closes app |
+
+### Working time
+
+The `tempo: ...` menu line shows, as percentages, how the working time (kept across opencode restarts) was split:
+
+- **thinking**: the model reasoning/writing its response (and read-only tools);
+- **comando**: commands executed in the shell;
+- **edit**: file modifications.
+
+Time spent waiting for your answer is not counted.
 
 ### Cost estimation
 
@@ -234,6 +246,9 @@ opencode  --(events)-->  opencode-tray.js plugin
 - **Yellow is an open request, not a "I finished"**: it stays on until the question, permission
   or error has been satisfied. If opencode has simply finished writing and is waiting for the
   next message, the icon stays **black**; yellow turns on only when your action is really needed.
+- **Red means out of credits**: when opencode reports `Free usage limit reached` /
+  `QuotaExceeded`, the icon turns red and stays red even at the end of the turn; sending a new
+  message (new turn) clears it. Generic timeouts and connection errors remain yellow.
 - Every 4 seconds the plugin sends a heartbeat: it tells the tray app that opencode is alive.
   If heartbeats disappear (opencode closed) for `heartbeatTimeoutSec`, the icon turns black.
 - The tray app is a minimal TCP server on `127.0.0.1` (no `HttpListener`, so no URL ACL and no admin)

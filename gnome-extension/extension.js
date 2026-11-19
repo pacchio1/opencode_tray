@@ -85,11 +85,27 @@ function openFolder(path) {
 }
 
 function stateLabel(state) {
+    if (state === 'quota')
+        return 'crediti esauriti';
     if (state === 'working')
         return 'lavorando';
     if (state === 'attention')
         return 'attenzione';
     return 'inattivo';
+}
+
+// percentuale di una categoria sul totale dei tre tempi
+function pct(part, total) {
+    if (total <= 0) return '0%';
+    return `${Math.round(100 * part / total)}%`;
+}
+
+// "thinkingMs|commandMs|editMs" -> riga tempo in percentuali
+function timingLabel(raw) {
+    const p = String(raw ?? '').split('|');
+    const v = [Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0];
+    const total = v[0] + v[1] + v[2];
+    return `tempo: thinking ${pct(v[0], total)} - comando ${pct(v[1], total)} - edit ${pct(v[2], total)}`;
 }
 
 // Una riga per sessione, inviata dal plugin:
@@ -136,6 +152,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         this._state = 'idle';
         this._live = 0;
         this._cost = 0.0;
+        this._timing = '';
         this._sessions = [];
         this._flashId = 0;
         this._pulseOn = false;
@@ -154,6 +171,11 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
         this._costItem = new PopupMenu.PopupMenuItem('opencode: ca. 0.00 $', {reactive: false});
         this.menu.addMenuItem(this._costItem);
+
+        // tempo cumulativo: modello (thinking), comandi, modifiche ai file
+        this._timeItem = new PopupMenu.PopupMenuItem(
+            'tempo: thinking 0% - comando 0% - edit 0%', {reactive: false});
+        this.menu.addMenuItem(this._timeItem);
 
         this._projectsItem = new PopupMenu.PopupSubMenuMenuItem('Istanze opencode');
         this.menu.addMenuItem(this._projectsItem);
@@ -294,7 +316,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
             return;
 
         let state = String(d.state ?? 'idle').toLowerCase();
-        if (!['idle', 'working', 'attention'].includes(state))
+        if (!['idle', 'working', 'attention', 'quota'].includes(state))
             state = 'idle';
 
         // heartbeat: if file is old, opencode is gone
@@ -308,6 +330,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         this._sessions = parseSessions(d.sessions);
         this._live = this._sessions.length;
         this._cost = Number(d.cost ?? 0) || 0;
+        this._timing = String(d.timing ?? '');
 
         if (state !== this._state) {
             this._state = state;
@@ -318,7 +341,9 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
     _applyState() {
         let file = 'icon-idle';
-        if (this._state === 'working')
+        if (this._state === 'quota')
+            file = 'icon-quota';
+        else if (this._state === 'working')
             file = 'icon-working';
         else if (this._state === 'attention')
             file = 'icon-attention';
@@ -360,6 +385,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
             `stato: ${stateLabel(this._state)} - ${this._live} istanze opencode`;
         this._costItem.label.text =
             `opencode: ca. ${this._cost.toFixed(2)} $`;
+        this._timeItem.label.text = timingLabel(this._timing);
 
         this._projectsItem.menu.removeAll();
 

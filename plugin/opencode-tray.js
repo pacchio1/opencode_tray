@@ -36,14 +36,26 @@ const INSTANCE = String(process.pid || "0")
 
 // plugin version: tray does not use it, only to verify which
 // version was loaded in memory by each opencode process
-const PLUGIN_V = 12
+const PLUGIN_V = 14
 
 const REASON_QUESTION = "opencode asks you for a response"
 const REASON_PERMISSION = "opencode asks for a permission"
 const REASON_ERROR = "error during execution"
 const REASON_RETRY = "unstable connection: retrying"
+const REASON_QUOTA = "opencode credits exhausted (usage limit reached)"
+
+// opencode segnala il esaurimento crediti con errori tipo:
+//   "AI.Error.QuotaExceeded: Free usage limit reached... subscribe to OpenCode Go"
+// Cercato nel payload dell'evento, qualunque sia la forma del campo errore.
+const QUOTA_RE = /quotaexceeded|free usage limit reached|usage limit reached|insufficient (?:credit|balance|funds)|out of credits?|no credits?|payment required|subscribe to opencode go|(?:status|code)["':\s]*429/i
+let quotaDiagDone = false
 
 const QUESTION_TOOLS = ["question", "ask_user", "askuser", "ask", "ask_user_question"]
+
+// strumenti usati per dividere il tempo mostrato nel menu:
+// comando = esecuzione shell, edit = scrittura file, tutto il resto = thinking
+const COMMAND_TOOLS = new Set(["shell", "bash", "terminal", "cmd", "powershell", "pwsh", "execute", "run"])
+const EDIT_TOOLS = new Set(["edit", "write", "patch", "apply_patch", "multiedit", "edit_file", "write_file"])
 
 // names of already seen tools (diagnostics: which tool asks the user)
 const seenTools = new Set()
@@ -151,6 +163,8 @@ const PRICE_ALIASES = {
   "big-pickle-free": { providerID: "opencode", modelID: "minimax-m3" },
   "muse-spark-1.3-contributor-free": { providerID: "opencode", modelID: "muse-spark-1.3" },
   "space-bunny-free": { providerID: "opencode-go", modelID: "space-bunny" },
+  "beam-free": { providerID: "openrouter", modelID: "reflection/beam-1.0-501b-a23b" },
+  "hy4-flash-free": { providerID: "openrouter", modelID: "tencent/hy4-flash" },
 }
 
 // Solo i provider di opencode entrano nella stima: openrouter (e gli altri
@@ -171,29 +185,44 @@ function hasRate(c) {
   )
 }
 
-// "gemello a pagamento" di un modello gratis: stesso provider, nome piu'
-// vicino possibile (es. minimax-m3.1-flash-free -> minimax-m3).
+// "gemello a pagamento" di un modello gratis: stesso provider (o altro provider
+// opencode quando il modello e' di opencode), nome piu' vicino possibile
+// (es. minimax-m3.1-flash-free -> minimax-m3).
 // Vince il modello con il prefisso comune piu' lungo col nome del modello gratis.
 function paidTwin(providerID, modelID) {
   const t = priceTable || {}
   const base = String(modelID).replace(/-(contributor-)?free$/i, "")
   if (!base) return null
-  const prefix = providerID + "\u0000"
+  const providers = [providerID]
+  if (isOpencodeProvider(providerID)) {
+    if (providerID !== "opencode") providers.push("opencode")
+    if (providerID !== "opencode-go") providers.push("opencode-go")
+  }
   let best = null
-  for (const k of Object.keys(t)) {
-    if (k.indexOf(prefix) !== 0) continue
-    const cost = t[k]
-    if (!hasRate(cost)) continue
-    const mid = k.slice(providerID.length + 1)
-    if (mid === modelID) continue
-    let common = 0
-    const max = Math.min(mid.length, base.length)
-    while (common < max && mid[common] === base[common]) common++
-    // il nome deve essere un "parente", non un modello completamente diverso
-    if (common < 4) continue
-    if (mid.indexOf(base) !== 0 && base.indexOf(mid) !== 0) continue
-    if (!best || common > best.common || (common === best.common && mid.length < best.modelID.length))
-      best = { price: cost, modelID: mid, common: common }
+  for (const pid of providers) {
+    const prefix = pid + "\u0000"
+    for (const k of Object.keys(t)) {
+      if (k.indexOf(prefix) !== 0) continue
+      const cost = t[k]
+      if (!hasRate(cost)) continue
+      const mid = k.slice(pid.length + 1)
+      if (pid === providerID && mid === modelID) continue
+      let common = 0
+      const max = Math.min(mid.length, base.length)
+      while (common < max && mid[common] === base[common]) common++
+      // il nome deve essere un "parente", non un modello completamente diverso
+      if (common < 4) continue
+      if (mid.indexOf(base) !== 0 && base.indexOf(mid) !== 0) continue
+      if (
+        !best ||
+        common > best.common ||
+        (common === best.common && pid === providerID && best.pid !== providerID) ||
+        (common === best.common &&
+          (pid === providerID) === (best.pid === providerID) &&
+          mid.length < best.modelID.length)
+      )
+        best = { price: cost, modelID: mid, common: common, pid }
+    }
   }
   return best ? { price: best.price, modelID: best.modelID } : null
 }
@@ -344,7 +373,7 @@ function addStep(sid, model, tk, cache, providerCost) {
 function metaOf(sid) {
   let m = sessionMeta.get(sid)
   if (!m) {
-    m = { project: "", cwd: "", firstAt: 0 }
+    m = { project: "", cwd: "", firstAt: 0, timing: { thinking: 0, command: 0, edit: 0 } }
     sessionMeta.set(sid, m)
   }
   return m
@@ -487,6 +516,8 @@ async function loadState() {
       return
     }
     let restored = 0
+    // Prima passata: carica tutto (servono i totali M per sessione per scalare i bucket).
+    const pendingM = []
     for (const line of text.split("\n")) {
       if (!line) continue
       const f = line.split("|")
@@ -496,26 +527,16 @@ async function loadState() {
         m.project = f[2]
         m.cwd = f[3]
         m.firstAt = parseInt(f[4], 10) || 0
+        if (f.length >= 8) {
+          m.timing = {
+            thinking: parseInt(f[5], 10) || 0,
+            command: parseInt(f[6], 10) || 0,
+            edit: parseInt(f[7], 10) || 0,
+          }
+        }
         restored++
       } else if (f[0] === "M" && f.length >= 11) {
-        const sid = f[1]
-        let per = acc.get(sid)
-        if (!per) {
-          per = new Map()
-          acc.set(sid, per)
-        }
-        const a = {
-          providerID: f[2],
-          modelID: f[3],
-          pricedAs: f[4],
-          input: parseInt(f[5], 10) || 0,
-          output: parseInt(f[6], 10) || 0,
-          reasoning: parseInt(f[7], 10) || 0,
-          cacheRead: parseInt(f[8], 10) || 0,
-          cacheWrite: parseInt(f[9], 10) || 0,
-          cost: parseFloat(f[10]) || 0,
-        }
-        per.set(a.providerID + "\u0000" + a.modelID, a)
+        pendingM.push(f)
       } else if (f[0] === "B" && f.length >= 4) {
         const sid = f[1]
         let per = buckets.get(sid)
@@ -528,7 +549,69 @@ async function loadState() {
         seenSteps.set(f[2], { sid: f[1], at: parseInt(f[3], 10) || 0 })
       }
     }
-    await diag("stato ripristinato: " + restored + " sessioni, " + acc.size + " con token")
+    // Ricalcola i costi M con il listino/alias corrente (corregge totali storici
+    // quando vengono aggiunti gemelli a pagamento) e scala i bucket per sessione.
+    let repriced = 0
+    const sessionDelta = new Map()
+    for (const f of pendingM) {
+      const sid = f[1]
+      let per = acc.get(sid)
+      if (!per) {
+        per = new Map()
+        acc.set(sid, per)
+      }
+      const a = {
+        providerID: f[2],
+        modelID: f[3],
+        pricedAs: f[4],
+        input: parseInt(f[5], 10) || 0,
+        output: parseInt(f[6], 10) || 0,
+        reasoning: parseInt(f[7], 10) || 0,
+        cacheRead: parseInt(f[8], 10) || 0,
+        cacheWrite: parseInt(f[9], 10) || 0,
+        cost: parseFloat(f[10]) || 0,
+      }
+      const computed = estimateCost({
+        providerID: a.providerID,
+        modelID: a.modelID,
+        input: a.input,
+        output: a.output,
+        reasoning: a.reasoning,
+        cacheRead: a.cacheRead,
+        cacheWrite: a.cacheWrite,
+        providerCost: 0,
+      })
+      const as = pricedAsFor(a.providerID, a.modelID)
+      if (Math.abs(computed - a.cost) > 1e-9 || as !== a.pricedAs) {
+        sessionDelta.set(sid, (sessionDelta.get(sid) || 0) + (computed - a.cost))
+        a.cost = computed
+        a.pricedAs = as
+        repriced++
+      }
+      per.set(a.providerID + "\u0000" + a.modelID, a)
+    }
+    for (const [sid, delta] of sessionDelta) {
+      const perB = buckets.get(sid)
+      if (!perB || perB.size === 0) continue
+      let bucketSum = 0
+      for (const v of perB.values()) bucketSum += v
+      const mSum = Array.from((acc.get(sid) || new Map()).values()).reduce((s, x) => s + x.cost, 0)
+      if (bucketSum > 1e-12) {
+        const ratio = (bucketSum + delta) / bucketSum
+        for (const [k, v] of perB) perB.set(k, v * ratio)
+      } else if (mSum > 1e-12) {
+        perB.set(bucketKey(Date.now()), mSum)
+      }
+    }
+    if (repriced > 0) stateDirty = true
+    await diag(
+      "stato ripristinato: " +
+        restored +
+        " sessioni, " +
+        acc.size +
+        " con token" +
+        (repriced > 0 ? ", " + repriced + " rivalutati" : "")
+    )
   } catch (e) {
     await diag("stato non ripristinato: " + (e && e.message ? e.message : e))
   }
@@ -552,7 +635,9 @@ async function saveState() {
         buckets.delete(sid)
         continue
       }
-      lines.push("S|" + safeField(sid) + "|" + safeField(meta.project) + "|" + safeField(meta.cwd) + "|" + (meta.firstAt || 0))
+      const tm = meta.timing || {}
+      lines.push("S|" + safeField(sid) + "|" + safeField(meta.project) + "|" + safeField(meta.cwd) + "|" + (meta.firstAt || 0) +
+        "|" + (tm.thinking || 0) + "|" + (tm.command || 0) + "|" + (tm.edit || 0))
     }
 
     for (const [sid, per] of acc) {
@@ -637,6 +722,8 @@ function flush() {
       cost: totalCost(),
       models: modelsLine(),
       sessions: sessionsLine(),
+      // millisecondi cumulativi: thinking|command|edit (riga tempo nel menu)
+      timing: timingLine(),
       pid: INSTANCE,
       project: project(),
       cwd: process.cwd(),
@@ -664,6 +751,7 @@ function project() {
 
 // ----------------------------------------------------------------- stato
 function severity(state) {
+  if (state === "quota") return 3
   if (state === "attention") return 2
   if (state === "working") return 1
   return 0
@@ -697,6 +785,7 @@ function entryOf(sid) {
       cwd: (meta && meta.cwd) || cwd,
       project: (meta && meta.project) || project(),
       activity: "",
+      timer: null,
       lastModel: null,
     }
     sessions.set(sid, entry)
@@ -711,17 +800,66 @@ function setState(sid, state, reason) {
   // una richiesta aperta verso l'utente ha precedenza: finche' non viene
   // soddisfatta (permission.replied, question completata, nuovo messaggio),
   // nessun segnale di "lavoro" puo' spegnere il giallo
-  if (state !== "attention" && entry.pending) return
+  if (state !== "quota" && entry.pending) return
+  // rosso "crediti esauriti": resta acceso finche' non inizia un nuovo turno
+  if (state !== "quota" && entry.quota) return
   entry.state = state
   entry.reason = text
   if (state === "idle") entry.activity = ""
   recompute()
 }
 
+// ------------------------------------------------------------- tempi (thinking / comando / edit)
+// Categorie del tempo cumulativo mostrato nella riga del menu. "thinking" e'
+// il modello (o un tool di lettura), "command" la shell, "edit" la scrittura file.
+function categoryOf(activity) {
+  const a = String(activity || "").toLowerCase()
+  if (EDIT_TOOLS.has(a) || /edit|write|patch/.test(a)) return "edit"
+  if (COMMAND_TOOLS.has(a) || /shell|bash|terminal|command/.test(a)) return "command"
+  return "thinking"
+}
+
+// Chiude l'intervallo aperto e lo somma al totale persistente della sessione.
+function closeTimer(sid) {
+  const e = sessions.get(sid)
+  if (!e || !e.timer) return
+  const cat = e.timer.cat
+  const ms = Date.now() - e.timer.at
+  e.timer = null
+  if (ms > 0) {
+    const meta = metaOf(sid)
+    if (!meta.timing) meta.timing = { thinking: 0, command: 0, edit: 0 }
+    meta.timing[cat] += ms
+    stateDirty = true
+  }
+}
+
+// Apre un nuovo intervallo quando cambia la categoria di attivita'.
+function startTimer(sid, activity) {
+  const e = entryOf(sid)
+  const cat = categoryOf(activity)
+  if (e.timer && e.timer.cat === cat) return
+  closeTimer(sid)
+  e.timer = { cat: cat, at: Date.now() }
+}
+
+// Totali cumulativi (ms) di tutte le sessioni, per la riga del menu.
+function timingLine() {
+  let t = 0, c = 0, e = 0
+  for (const meta of sessionMeta.values()) {
+    const m = meta.timing || {}
+    t += m.thinking || 0
+    c += m.command || 0
+    e += m.edit || 0
+  }
+  return Math.round(t) + "|" + Math.round(c) + "|" + Math.round(e)
+}
+
 // cosa sta facendo la sessione (tool in corso, scrittura della risposta...)
 function setActivity(sid, activity) {
   const entry = entryOf(sid)
   if (entry.activity === activity) return
+  startTimer(sid, activity)
   entry.activity = activity
   if (entry.state === "working") recompute()
 }
@@ -732,6 +870,8 @@ function setActivity(sid, activity) {
 function setPending(sid, reason) {
   const entry = entryOf(sid)
   entry.pending = reason
+  // il tempo mentre aspetta l'utente non e' tempo del modello
+  closeTimer(sid)
   setState(sid, "attention", reason)
 }
 
@@ -745,10 +885,37 @@ function clearPending(sid) {
   entryOf(sid).pending = ""
 }
 
+// riconosce l'errore "crediti finiti / free usage limit reached" in un evento
+function quotaReason(p) {
+  let text = ""
+  try { text = JSON.stringify(p) } catch { return "" }
+  if (!QUOTA_RE.test(text)) return ""
+  if (!quotaDiagDone) {
+    quotaDiagDone = true
+    diag("QUOTA rilevata: " + text.slice(0, 300))
+  }
+  return REASON_QUOTA
+}
+
+// crediti esauriti: rosso, resta acceso anche a fine turno
+function setQuota(sid) {
+  const entry = entryOf(sid)
+  entry.quota = REASON_QUOTA
+  closeTimer(sid)
+  setState(sid, "quota", REASON_QUOTA)
+}
+
+// si azzera quando l'utente manda un nuovo messaggio / inizia un nuovo turno
+function clearQuota(sid) {
+  const e = sessions.get(sid)
+  if (e && e.quota) e.quota = ""
+}
+
 // fine turno: nero, a meno che ci sia una richiesta ancora aperta.
 // All'avvio di opencode arriva un idle "a freddo": nero, come deve essere.
 function endOfTurn(sid) {
   const entry = entryOf(sid)
+  closeTimer(sid)
   if (entry.pending) setState(sid, "attention", entry.pending)
   else setState(sid, "idle", "")
 }
@@ -762,8 +929,9 @@ function watchdog() {
   if (Date.now() - lastEventAt < STALE_MS) return
   let changed = false
   for (const [sid, entry] of sessions) {
-    if (entry.pending) continue
+    if (entry.pending || entry.quota) continue
     if (entry.state === "attention" || entry.state === "working") {
+      closeTimer(sid)
       entry.state = "idle"
       entry.reason = ""
       entry.activity = ""
@@ -861,6 +1029,7 @@ export const OpencodeTrayPlugin = async () => {
             break
 
           case "session.deleted":
+            closeTimer(sessionOf(p))
             sessions.delete(sessionOf(p))
             recompute()
             break
@@ -873,6 +1042,8 @@ export const OpencodeTrayPlugin = async () => {
           case "session.inbox.enqueued":
           case "session.inbox.delivered":
             clearPending(sessionOf(p))
+            // nuovo turno: se era rosso per crediti, si torna al lavoro
+            clearQuota(sessionOf(p))
             setState(sessionOf(p), "working", "")
             break
 
@@ -882,11 +1053,13 @@ export const OpencodeTrayPlugin = async () => {
             break
 
           case "session.execution.failed":
-            setTransient(sessionOf(p), REASON_ERROR)
+            if (quotaReason(p)) setQuota(sessionOf(p))
+            else setTransient(sessionOf(p), REASON_ERROR)
             break
 
           case "session.retry.scheduled":
-            setTransient(sessionOf(p), REASON_RETRY)
+            if (quotaReason(p)) setQuota(sessionOf(p))
+            else setTransient(sessionOf(p), REASON_RETRY)
             break
 
           case "session.step.started":
@@ -896,7 +1069,8 @@ export const OpencodeTrayPlugin = async () => {
             break
 
           case "session.step.failed":
-            setTransient(sessionOf(p), REASON_ERROR)
+            if (quotaReason(p)) setQuota(sessionOf(p))
+            else setTransient(sessionOf(p), REASON_ERROR)
             break
 
           case "session.text.started":
@@ -910,12 +1084,17 @@ export const OpencodeTrayPlugin = async () => {
             break
 
           case "session.tool.called":
+            setState(sessionOf(p), "working", "")
+            break
           case "session.tool.success":
+            // finito il tool si torna a tempo di "thinking"
+            setActivity(sessionOf(p), "modello")
             setState(sessionOf(p), "working", "")
             break
 
           case "session.tool.failed":
-            setTransient(sessionOf(p), REASON_ERROR)
+            if (quotaReason(p)) setQuota(sessionOf(p))
+            else setTransient(sessionOf(p), REASON_ERROR)
             break
 
           case "session.status": {
@@ -923,7 +1102,10 @@ export const OpencodeTrayPlugin = async () => {
             const type = p.status && p.status.type
             if (type === "busy") setState(sid, "working", "")
             else if (type === "idle") endOfTurn(sid)
-            else if (type === "retry") setTransient(sid, REASON_RETRY)
+            else if (type === "retry") {
+              if (quotaReason(p)) setQuota(sid)
+              else setTransient(sid, REASON_RETRY)
+            }
             break
           }
 
@@ -932,7 +1114,8 @@ export const OpencodeTrayPlugin = async () => {
             break
 
           case "session.error":
-            setTransient(sessionOf(p), REASON_ERROR)
+            if (quotaReason(p)) setQuota(sessionOf(p))
+            else setTransient(sessionOf(p), REASON_ERROR)
             break
 
           case "message.updated": {
@@ -964,9 +1147,11 @@ export const OpencodeTrayPlugin = async () => {
             }
             if (info.role === "user") {
               clearPending(sessionOf(info))
+              clearQuota(sessionOf(info))
               setState(sessionOf(info), "working", "")
             } else if (info.error) {
-              setTransient(sessionOf(info), REASON_ERROR)
+              if (quotaReason(info)) setQuota(sessionOf(info))
+              else setTransient(sessionOf(info), REASON_ERROR)
             }
             break
           }
@@ -1001,12 +1186,18 @@ export const OpencodeTrayPlugin = async () => {
               } else if (status === "error") {
                 if (isQuestion(part.tool)) clearPending(sid)
                 setTransient(sid, REASON_ERROR)
-              } else if (status === "completed" && isQuestion(part.tool)) {
-                clearPending(sid)
-                setState(sid, "working", "")
+              } else if (status === "completed") {
+                if (isQuestion(part.tool)) {
+                  clearPending(sid)
+                  setState(sid, "working", "")
+                } else {
+                  // tool terminato: da qui ricomincia il tempo del modello
+                  setActivity(sid, "modello")
+                }
               }
             } else if (part.type === "retry") {
-              setTransient(sid, REASON_RETRY)
+              if (quotaReason(part)) setQuota(sid)
+              else setTransient(sid, REASON_RETRY)
             } else if (part.type === "text" && part.time && part.time.start && !part.time.end) {
               setActivity(sid, "risposta")
               setState(sid, "working", "")
@@ -1067,6 +1258,8 @@ export const OpencodeTrayPlugin = async () => {
         lastEventAt = Date.now()
         const sid = sessionOf(input)
         if (isQuestion(input && input.tool)) clearPending(sid)
+        // il tool e' finito: il tempo successivo e' di nuovo del modello
+        setActivity(sid, "modello")
         setState(sid, "working", "")
       } catch {}
     },
