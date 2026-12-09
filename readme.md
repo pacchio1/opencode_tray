@@ -111,18 +111,38 @@ rm -rf ~/.local/share/gnome-shell/extensions/opencode-tray@local
 | Atomic state (tmp) | `/tmp/opencode-tray-state.json` |
 | opencode Plugin | `~/.config/opencode/plugins/opencode-tray.js` |
 | Settings | `~/.config/opencode-tray/settings.json` |
+| Cost totals | `~/.config/opencode-tray/cost-totals.json` |
+| Cost baseline | `~/.config/opencode-tray/cost-base.json` |
+| Cost report | `~/.config/opencode-tray/cost-report.txt` |
+| Tray log | `~/.config/opencode-tray/tray.log` |
 | Listener log | `/tmp/opencode-tray-listener.log` |
 
 For details on indicator index (left of clock) or cost window,
 see `gnome-extension/README.md`.
+
+The GNOME port uses the same model as the Windows tray (states, cost deltas,
+reset baseline, persistence and cost report), in `gnome-extension/lib/core.js`.
+A fake state can be sent without opencode:
+
+```bash
+python3 ~/.local/share/gnome-shell/extensions/opencode-tray@local/tools/send-test-state.py attention
+```
+
+Verification (Node part runs on any platform, nested session on Linux):
+
+```bash
+node --test "tests/**/*.test.mjs"
+bash tests/gnome/nested-session.sh
+```
 
 ## Usage
 
 **Windows**: the icon is in the hidden icon tray. If you don't see it, drag it out from
 the `^` arrow at the bottom right to pin it in the bar (Windows remembers).
 
-**Linux**: the indicator is in the panel (left of clock, default `index: 0` in
-`settings.json`). If it doesn't appear after `Alt+F2 r`, check that the extension is active
+**Linux**: the indicator is in the panel (default right, `index: 4`; choose
+left / center / right from the menu, and `index` in `settings.json` overrides the
+position). If it doesn't appear after `Alt+F2 r`, check that the extension is active
 (GNOME Tweaks / Extensions) and that the listener is running (`ps aux | grep listener`).
 - **Left click** on the icon = menu (status, costs, projects, toggle, exit).
 - The menu and states are the same as Windows (black / green / yellow); the cost window
@@ -134,13 +154,13 @@ opens with `cost-info-window.py` (see `gnome-extension/README.md`).
 | status: … | current status + number of active opencode instances |
 | opencode: ca. …$ | cost estimate (how much you would pay if the model were not free) |
 | tempo: thinking / comando / edit | cumulative time of the model, shell commands and file edits |
-| OpenCode instances (N) | list of projects: which is working, which is blocked waiting |
+| OpenCode instances (N) | only open projects that are running (working, waiting, credits exhausted); per-project cost is shown only in Cost info |
 | Reset cost count | resets cost counting (estimate restarts from zero) |
 | Cost info (model - token) | window with estimate per project/model and weekly projection |
 | Notification popup | **disabled** by default; when active a "attention" balloon appears |
 | Warning sound | **disabled** by default |
-| Blinking icon when waiting | **disabled** by default; when active blinks yellow for 7 seconds |
-| Start with Windows | creates/removes shortcut in Startup folder |
+| Blinking icon when waiting | **disabled** by default; when active blinks yellow for 7 seconds (Windows; on GNOME the colour is fixed) |
+| Start with Windows / session | creates/removes the Startup shortcut (Windows) or the autostart `.desktop` entry (Linux) |
 | Open opencode config / installation / tray config | opens folders |
 | Exit | closes app |
 
@@ -152,7 +172,7 @@ The `tempo: ...` menu line shows, as percentages, how the working time (kept acr
 - **comando**: commands executed in the shell;
 - **edit**: file modifications.
 
-Time spent waiting for your answer is not counted.
+A category that took some time but rounds to less than one percent is shown as `<1%` instead of `0%`. Time spent waiting for your answer is not counted.
 
 ### Cost estimation
 
@@ -170,6 +190,9 @@ Time spent waiting for your answer is not counted.
 - Costs are attributed to **session** (not process): each opencode session is followed separately
   and tokens are summed per project, so two opencode on the same project are not counted twice
   and a closed opencode does not erase the total.
+- The **home folder is not a project**: if opencode is launched from your home directory, that
+  session is not listed as an instance named after your user. Sub-folders of home are regular
+  projects and are shown normally.
 
 Settings can also be written manually in
 `%APPDATA%\opencode-tray\settings.json` (Windows) or `~/.config/opencode-tray/settings.json` (Linux):
@@ -247,8 +270,10 @@ opencode  --(events)-->  opencode-tray.js plugin
   or error has been satisfied. If opencode has simply finished writing and is waiting for the
   next message, the icon stays **black**; yellow turns on only when your action is really needed.
 - **Red means out of credits**: when opencode reports `Free usage limit reached` /
-  `QuotaExceeded`, the icon turns red and stays red even at the end of the turn; sending a new
-  message (new turn) clears it. Generic timeouts and connection errors remain yellow.
+  `QuotaExceeded` (HTTP 429, "Free limit reached"), the icon turns red and stays red for at
+  least 30 seconds — recovery/retry events arriving right after the error cannot hide it.
+  Sending a new message clears it immediately; after the 30 seconds normal activity resumes.
+  Generic timeouts and connection errors remain yellow.
 - Every 4 seconds the plugin sends a heartbeat: it tells the tray app that opencode is alive.
   If heartbeats disappear (opencode closed) for `heartbeatTimeoutSec`, the icon turns black.
 - The tray app is a minimal TCP server on `127.0.0.1` (no `HttpListener`, so no URL ACL and no admin)
@@ -259,17 +284,24 @@ opencode  --(events)-->  opencode-tray.js plugin
 ### Project structure
 
 ```
-silentnotification_opencode/
+opencode_tray/
 ├── Install.cmd / Uninstall.cmd     convenient wrappers
-├── install.ps1                     installer
-├── uninstall.ps1                   uninstaller (also copied to install folder)
+├── install.ps1                     Windows installer
+├── uninstall.ps1                   Windows uninstaller (also copied to install folder)
 ├── build.ps1                       build (csc.exe of .NET Framework)
-├── install-linux.sh                 Linux installer (GNOME)
-├── linux-start.sh                   manual listener + extension start
-├── plugin/opencode-tray.js         opencode plugin (copied to ~/.config/opencode/plugins/; unchanged on Linux)
+├── install-linux.sh                Linux installer (GNOME, --uninstall supported)
+├── linux-start.sh                  manual listener + extension start
+├── plugin/opencode-tray.js          opencode plugin (same on Windows and Linux)
 ├── src/OpencodeTray.cs             Windows tray app: icon, states, menu, server
-├── gnome-extension/                GNOME Shell extension + Python listener + cost-info-window
+├── gnome-extension/
+│   ├── extension.js                GNOME Shell indicator, menu, alerts, autostart
+│   ├── lib/core.js                 shared model: sessions, costs, report
+│   ├── listener/                   Python HTTP listener (state file)
+│   ├── tools/send-test-state.py    fake payload for testing
+│   └── cost-info-window.py         cost report window
+├── tests/                          Node harness + mocked GNOME + nested session
 ├── dist/                           compiled executable (build.ps1)
+├── AGENTS.md                       instructions for coding agents
 └── readme.md                       this file
 ```
 
@@ -281,11 +313,22 @@ Log: `%APPDATA%\opencode-tray\tray.log` (state changes and connections/disconnec
 | --- | --- | --- |
 | `%APPDATA%\opencode-tray\plugin-state.txt` | opencode sessions, tokens and costs per model, hourly baskets, already counted steps | sessions > 45 days, baskets > 31 days, steps > 14 days |
 | `%APPDATA%\opencode-tray\cost-base.txt` | reset bases for "Reset cost count" | manual (rewritten on each reset) |
+| `%APPDATA%\opencode-tray\cost-totals.txt` | tray totals per project/model and last cumulative values per session | rewritten at every state update |
 
 The plugin saves `plugin-state.txt` every 20 seconds (atomic write) and reads it back
 at startup: **restarting opencode does NOT reset the total to zero** and already counted
-steps are not counted twice. The tray app saves reset bases: if restarted, counting resumes
-from where it was reset.
+steps are not counted twice. The tray app saves reset bases and, in `cost-totals.txt`,
+the accumulated totals and the last cumulative values received: restarting the tray does
+not lose the estimate and does not count the same tokens twice.
+
+On Linux the tray (GNOME extension) keeps the same data in JSON:
+`~/.config/opencode-tray/cost-totals.json` and `cost-base.json`, written by
+`gnome-extension/lib/core.js`.
+
+Models with no paid twin in the registry (e.g. `iceman-free`) have no price from opencode;
+the plugin estimates their cost from token counts using built-in rates
+(`ESTIMATED_RATES` in `plugin/opencode-tray.js`; legacy fallback in `src/OpencodeTray.cs`;
+the report marks them with `(costo stimato)`). OpenRouter tokens are excluded.
 
 ## Diagnostics
 
@@ -324,6 +367,3 @@ If the port is occupied by another instance the app reports it in log and toolti
 # open icon menu
 & "$env:LOCALAPPDATA\Programs\opencode-tray\OpencodeTray.exe" --show-menu
 ```
-
-Done: menu without test items, cost estimate reformatted with weekly projection,
-costs attributed per session/project, project list in menu and openrouter tokens excluded from estimate.

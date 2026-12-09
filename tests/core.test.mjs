@@ -1,0 +1,369 @@
+// Parity tests for gnome-extension/lib/core.js, the pure-JS port of the
+// aggregation logic in src/OpencodeTray.cs. Runs on any platform:
+//   node --test "tests/**/*.test.mjs"
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import * as Core from "../gnome-extension/lib/core.js";
+import {
+  modelRecord as modelRec,
+  sessionRecord as sessionLine,
+  trayPayload as payload,
+} from "./helpers/protocol.mjs";
+
+const NOW = 1_700_000_000_000;
+
+test("timing percentages use <1% for a non-zero but tiny bucket", () => {
+  assert.equal(Core.pct(1, 1000), "<1%");
+  assert.equal(Core.pct(0, 0), "0%");
+  assert.equal(Core.pct(1, 3), "33%");
+  // C# Math.Round: midpoint to even (12.5 -> 12, 37.5 -> 38)
+  assert.equal(Core.pct(1, 8), "12%");
+  assert.equal(Core.pct(3, 8), "38%");
+  assert.equal(
+    Core.timingLabel("998|1|1"),
+    "tempo: thinking 100% - comando <1% - edit <1%"
+  );
+  assert.equal(
+    Core.timingLabel("10|5|1"),
+    "tempo: thinking 62% - comando 31% - edit 6%"
+  );
+  assert.equal(
+    Core.timingLabel(""),
+    "tempo: thinking 0% - comando 0% - edit 0%"
+  );
+});
+
+test("money/tok/pad match the Windows formatting", () => {
+  assert.equal(Core.money(0), "0.00 $");
+  assert.equal(Core.money(0.001), "0.0010 $");
+  assert.equal(Core.money(0.5), "0.500 $");
+  assert.equal(Core.money(1.234), "1.23 $");
+  assert.equal(Core.money(1234), "1234 $");
+  assert.equal(Core.tok(1234567), "1,234,567");
+  assert.equal(Core.pad("abc", 6), "abc   ");
+  assert.equal(Core.pad("abc", 6, true), "   abc");
+});
+
+test("parseModels accepts 9-field records and skips malformed ones", () => {
+  const line = [
+    modelRec({ model: "a", input: 10, output: 2, reasoning: 1, cacheRead: 3, cacheWrite: 4, cost: 0.5 }),
+    "broken|record",
+    modelRec({ model: "b", input: 1, cost: 0.25 }),
+  ].join(",");
+  const models = Core.parseModels(line);
+  assert.equal(models.size, 2);
+  const a = models.get("opencode/a");
+  assert.deepEqual(
+    [a.input, a.output, a.reasoning, a.cacheRead, a.cacheWrite, a.cost],
+    [10, 2, 1, 3, 4, 0.5]
+  );
+  assert.equal(models.get("opencode/b").cost, 0.25);
+});
+
+test("parseSessions keeps the model field together (split limit 10)", () => {
+  const line = sessionLine({
+    sid: "s1",
+    project: "p",
+    cwd: "/w/p",
+    state: "attention",
+    reason: "r",
+    activity: "a",
+    cost24: 0.2,
+    cost7: 0.6,
+    firstAt: 123,
+    models: [modelRec({ model: "m", input: 7, cost: 0.1 }), modelRec({ model: "n", input: 9, cost: 0.2 })],
+  });
+  const [s] = Core.parseSessions(line);
+  assert.equal(s.sid, "s1");
+  assert.equal(s.state, "attention");
+  assert.equal(s.cost24h, 0.2);
+  assert.equal(s.cost7d, 0.6);
+  assert.equal(s.firstAt, 123);
+  assert.equal(s.models.size, 2);
+  assert.equal(s.models.get("opencode/m").input, 7);
+});
+
+test("deltaModel: first value, normal delta, and absolute reset", () => {
+  const first = Core.newModel("p", "m");
+  Object.assign(first, { input: 10, cost: 1 });
+  assert.deepEqual(Core.deltaModel(first, null), { ...first, absolute: false });
+
+  const second = { ...first, input: 15, cost: 1.5 };
+  const d = Core.deltaModel(second, first);
+  assert.equal(d.input, 5);
+  assert.equal(d.cost, 0.5);
+  assert.equal(d.absolute, false);
+
+  const afterRestart = { ...first, input: 3, cost: 0.25 };
+  const r = Core.deltaModel(afterRestart, second);
+  assert.equal(r.absolute, true);
+  assert.equal(r.input, 3);
+  assert.equal(r.cost, 0.25);
+});
+
+test("effectiveCost falls back to the estimate table for iceman-free", () => {
+  const m = Core.newModel("opencode", "iceman-free");
+  m.input = 1_000_000;
+  m.output = 1_000_000;
+  // 0.15 + 0.6
+  assert.ok(Math.abs(Core.effectiveCost(m) - 0.75) < 1e-12);
+  m.cost = 2;
+  assert.equal(Core.effectiveCost(m), 2);
+  assert.equal(Core.hasEstimate("iceman-free"), true);
+  assert.equal(Core.hasEstimate("unknown"), false);
+});
+
+test("applyUpdate accumulates deltas instead of re-adding cumulatives", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(
+    payload([sessionLine({ models: [modelRec({ input: 100, cost: 1 })] })]),
+    NOW
+  );
+  assert.equal(t.displayCost(), 1);
+  t.applyUpdate(
+    payload([sessionLine({ models: [modelRec({ input: 150, cost: 1.5 })] })]),
+    NOW + 1000
+  );
+  assert.equal(t.displayCost(), 1.5);
+});
+
+test("plugin restart (cumulative decreased) replaces the total", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([sessionLine({ models: [modelRec({ input: 150, cost: 1.5 })] })]), NOW);
+  t.applyUpdate(payload([sessionLine({ models: [modelRec({ input: 20, cost: 0.25 })] })]), NOW + 1000);
+  assert.equal(t.displayCost(), 0.25);
+});
+
+test("reset costs sets a baseline and only later increments are shown", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([sessionLine({ models: [modelRec({ input: 150, cost: 1.5 })] })]), NOW);
+  t.resetCosts();
+  assert.equal(t.displayCost(), 0);
+  t.applyUpdate(payload([sessionLine({ models: [modelRec({ input: 200, cost: 2.0 })] })]), NOW + 1000);
+  assert.ok(Math.abs(t.displayCost() - 0.5) < 1e-9);
+});
+
+test("recompute aggregates the worst state across sessions and instances", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([
+    sessionLine({ sid: "a", cwd: "/w/a", state: "working" }),
+    sessionLine({ sid: "b", cwd: "/w/b", state: "attention" }),
+    sessionLine({ sid: "c", cwd: "/w/c", state: "quota" }),
+  ]), NOW);
+  assert.equal(t.recompute(NOW, 25).state, "quota");
+  t.applyUpdate(payload([
+    sessionLine({ sid: "a", cwd: "/w/a", state: "working" }),
+    sessionLine({ sid: "b", cwd: "/w/b", state: "attention" }),
+    sessionLine({ sid: "c", cwd: "/w/c", state: "idle" }),
+  ]), NOW + 1000);
+  assert.equal(t.recompute(NOW + 1000, 25).state, "attention");
+});
+
+test("heartbeat timeout turns sessions dead and the state idle", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([sessionLine({ state: "working" })]), NOW);
+  assert.equal(t.recompute(NOW, 25).state, "working");
+  assert.equal(t.liveCount(), 1);
+  // 26 seconds without a payload (opencode closed)
+  assert.equal(t.recompute(NOW + 26_000, 25).state, "idle");
+  assert.equal(t.liveCount(), 0);
+});
+
+test("sessions of the same project share one instance; labels match Windows", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([
+    sessionLine({ sid: "a", cwd: "/w/proj", project: "proj", state: "working" }),
+    sessionLine({ sid: "b", cwd: "/w/proj", project: "proj", state: "attention", reason: "permesso" }),
+  ]), NOW);
+  t.recompute(NOW, 25);
+  assert.equal(t.instances.size, 1);
+  assert.equal(t.liveCount(), 1);
+  const [inst] = t.instanceList();
+  assert.equal(inst.state, "attention");
+  // no per-project money in the instance list (it stays in the cost report)
+  assert.equal(t.instanceLabel(inst), "proj - in attesa (permesso) - 2 sessioni");
+});
+
+test("instance list shows only live non-idle instances", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([
+    sessionLine({ sid: "a", project: "workingProj", cwd: "/w/a", state: "working" }),
+    sessionLine({ sid: "b", project: "attentionProj", cwd: "/w/b", state: "attention" }),
+    sessionLine({ sid: "c", project: "idleProj", cwd: "/w/c", state: "idle" }),
+  ]), NOW);
+  t.recompute(NOW, 25);
+  assert.deepEqual(
+    t.instanceList().map((i) => i.name).sort(),
+    ["attentionProj", "workingProj"]
+  );
+
+  // after the heartbeat timeout nothing is open any more
+  t.recompute(NOW + 26_000, 25);
+  assert.equal(t.instanceList().length, 0);
+});
+
+test("a session with no project folder is skipped (no phantom instance)", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([sessionLine({ project: "", cwd: "" })]), NOW);
+  assert.equal(t.instances.size, 0);
+});
+
+test("home folder is not a project, its subfolders are", () => {
+  const t = new Core.TrayModel({homeDir: "/home/user"});
+  t.applyUpdate(payload([
+    sessionLine({ sid: "a", cwd: "/home/user", project: "user", models: [modelRec({ cost: 1 })] }),
+  ]), NOW);
+  assert.equal(t.instances.size, 0, "home must not become an instance");
+
+  // no path but the project is named like the home folder: still the user
+  t.applyUpdate(payload([
+    sessionLine({ sid: "b", cwd: "", project: "user", models: [modelRec({ cost: 1 })] }),
+  ]), NOW + 1);
+  assert.equal(t.instances.size, 0);
+
+  // a real project inside home is kept
+  t.applyUpdate(payload([
+    sessionLine({ sid: "c", cwd: "/home/user/work/proj", project: "proj" }),
+  ]), NOW + 2);
+  assert.equal(t.instances.size, 1);
+  assert.equal([...t.instances.keys()][0], "/home/user/work/proj");
+});
+
+test("persisted home instances are dropped on load", () => {
+  const t = new Core.TrayModel({homeDir: "/home/user"});
+  t.loadTotalsJSON({
+    version: 1,
+    instances: {
+      "/home/user": {
+        path: "/home/user",
+        name: "user",
+        models: { "opencode/m": { provider: "opencode", model: "m", cost: 1 } },
+      },
+      "/home/user/work/proj": {
+        path: "/home/user/work/proj",
+        name: "proj",
+        models: { "opencode/n": { provider: "opencode", model: "n", cost: 2 } },
+      },
+    },
+    last: {},
+  });
+  assert.deepEqual([...t.instances.keys()], ["/home/user/work/proj"]);
+  assert.equal(t.displayCost(), 2);
+});
+
+test("totals + last cumulative survive a restart without double counting", () => {
+  const t = new Core.TrayModel();
+  const line = sessionLine({ models: [modelRec({ input: 100, output: 10, cost: 1 })] });
+  t.applyUpdate(payload([line]), NOW);
+
+  const restored = new Core.TrayModel();
+  restored.loadTotalsJSON(JSON.parse(JSON.stringify(t.toTotalsJSON())));
+  assert.equal(restored.displayCost(), 1);
+
+  // same cumulative payload arrives again after the restart: delta is zero
+  restored.applyUpdate(payload([line]), NOW + 5000);
+  assert.equal(restored.displayCost(), 1);
+});
+
+test("bases survive a restart", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([sessionLine({ models: [modelRec({ input: 100, cost: 1 })] })]), NOW);
+  t.resetCosts();
+  const bases = JSON.parse(JSON.stringify(t.toBasesJSON()));
+
+  const restored = new Core.TrayModel();
+  restored.loadBasesJSON(bases);
+  restored.loadTotalsJSON(JSON.parse(JSON.stringify(t.toTotalsJSON())));
+  assert.equal(restored.displayCost(), 0);
+});
+
+test("report contains project, model, tokens and the three totals", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([sessionLine({
+    cwd: "/w/proj",
+    project: "proj",
+    cost24: 0.2,
+    cost7: 0.6,
+    firstAt: NOW - 2 * 86400000,
+    models: [modelRec({ model: "minimax-m3", input: 1000, output: 200, cost: 1 })],
+  })]), NOW);
+  t.recompute(NOW, 25);
+  const report = t.buildReport(NOW);
+  assert.match(report, /STIMA COSTI OPENCODE/);
+  assert.match(report, /== proj  \[sta lavorando\]/);
+  assert.match(report, /opencode\/minimax-m3/);
+  assert.match(report, /input\s+1,000 tok/);
+  assert.match(report, /TOTALE STIMATO\s+1\.00 \$/);
+  assert.match(report, /ultimi 24 ore\s+0\.200 \$/);
+  assert.match(report, /ultimi 7 giorni\s+0\.600 \$/);
+  assert.match(report, /media giornaliera \(2\.0 gg\)/);
+  assert.match(report, /proiezione mensile \(30 gg\)\s+15\.00 \$/);
+});
+
+test("report without history: projection n/d, weekly uses the 7d window", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([sessionLine({
+    firstAt: NOW - 3600_000,
+    cost7: 0.6,
+    models: [modelRec({ cost: 1 })],
+  })]), NOW);
+  t.recompute(NOW, 25);
+  const report = t.buildReport(NOW);
+  assert.match(report, /media giornaliera\s+n\/d/);
+  assert.match(report, /proiezione settimanale\s+0\.600 \$/);
+  assert.match(report, /proiezione mensile \(30 gg\)\s+n\/d/);
+});
+
+test("report marks estimated models and free-twin pricing", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([sessionLine({
+    models: [
+      modelRec({ model: "iceman-free", pricedAs: "iceman-free", input: 1_000_000 }),
+      modelRec({ model: "minimax-m3.1-flash-free", pricedAs: "minimax-m3.1-flash", cost: 1 }),
+    ],
+  })]), NOW);
+  t.recompute(NOW, 25);
+  const report = t.buildReport(NOW);
+  assert.match(report, /iceman-free  \(costo stimato\)/);
+  assert.match(report, /minimax-m3\.1-flash-free  \(prezzo di minimax-m3\.1-flash\)/);
+});
+
+test("readStatePayload normalizes state and timestamp", () => {
+  const d = Core.readStatePayload({ state: "QUOTA", ts: 123, timing: "1|2|3" });
+  assert.equal(d.state, "quota");
+  assert.equal(d.ts, 123);
+  assert.equal(d.timing, "1|2|3");
+  assert.equal(Core.readStatePayload({ state: "boh" }).state, "idle");
+  assert.equal(Core.readStatePayload({ receivedAt: 55 }).ts, 55);
+});
+
+test("parseSettings keeps Windows/Linux keys compatible", () => {
+  const defaults = Core.parseSettings(null);
+  assert.equal(defaults.port, 47110);
+  assert.equal(defaults.heartbeatTimeoutSec, 25);
+  assert.equal(defaults.balloon, false);
+
+  const s = Core.parseSettings({
+    port: 5000,
+    balloon: true,
+    sound: true,
+    heartbeatTimeoutSec: 10,
+    startWithWindows: true,
+    position: "left",
+  });
+  assert.equal(s.port, 5000);
+  assert.equal(s.balloon, true);
+  assert.equal(s.sound, true);
+  assert.equal(s.heartbeatTimeoutSec, 10);
+  assert.equal(s.startWithSession, true);
+  assert.equal(s.position, "left");
+});
+
+test("state labels use the same wording as the Windows menu", () => {
+  assert.equal(Core.stateLabel("idle"), "nera, inattivo");
+  assert.equal(Core.stateLabel("working"), "verde, sta lavorando");
+  assert.equal(Core.stateLabel("attention"), "gialla, in attesa");
+  assert.equal(Core.stateLabel("quota"), "rossa, crediti esauriti");
+  assert.equal(Core.stateLabelShort("attention"), "in attesa");
+});

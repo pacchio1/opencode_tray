@@ -15,7 +15,8 @@ using System.Threading;
 using System.Windows.Forms;
 
 // Opencode Tray - icon in the Windows notification area (dropdown menu).
-// States: Idle (black) / Working (green) / Attention (yellow + warning).
+// States: Idle (black) / Working (green) / Attention (yellow + warning) /
+//         Quota (red: opencode credits exhausted).
 // Compiled with csc.exe (.NET Framework 4.x): no external dependencies.
 namespace OpencodeTray
 {
@@ -30,13 +31,7 @@ namespace OpencodeTray
     internal sealed class StateUpdate
     {
         public string State;
-        public string Reason;
-        public string Pid;
-        public string Project;
-        public string Cwd;
         public string Sessions;
-        public double Cost = double.NaN;
-        public string ModelsLine;
         // millisecondi cumulativi dal plugin: thinking|command|edit
         public string Timing = string.Empty;
     }
@@ -50,8 +45,40 @@ namespace OpencodeTray
         public string PricedAs = string.Empty;
         public long Input, Output, Reasoning, CacheRead, CacheWrite;
         public double Cost;
+        // true quando il cumulativo ricevuto e' sceso (plugin riavviato): il
+        // valore ricevuto va sostituito, non sommato, ai totali già noti.
+        public bool Absolute;
 
         public string Key { get { return Provider + "/" + Model; } }
+
+        // Modelli senza gemello a pagamento nel listino: prezzo STIMATO
+        // ($/1M token). Fallback per i totali persistiti con costo 0 e per i
+        // client che non inviano una stima; se il plugin ha gia' calcolato
+        // m.Cost > 0 vale quello.
+        private static readonly Dictionary<string, double[]> EstimateRates =
+            new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "iceman-free", new double[] { 0.15, 0.6, 0.015, 0.15 } },
+            };
+
+        public static bool HasEstimate(string model)
+        {
+            return !string.IsNullOrEmpty(model) && EstimateRates.ContainsKey(model);
+        }
+
+        // Costo effettivo: quello ricevuto, oppure la stima dai token.
+        public static double EffectiveCost(ModelStat m)
+        {
+            if (m == null) return 0.0;
+            if (m.Cost > 0) return m.Cost;
+            double[] r;
+            if (!EstimateRates.TryGetValue(m.Model ?? string.Empty, out r)) return 0.0;
+            double input = m.Input;
+            double output = m.Output + m.Reasoning;
+            double cacheRead = m.CacheRead;
+            double cacheWrite = m.CacheWrite;
+            return (input * r[0] + output * r[1] + cacheRead * r[2] + cacheWrite * r[3]) / 1000000.0;
+        }
 
         public ModelStat Clone()
         {
@@ -85,7 +112,12 @@ namespace OpencodeTray
             d.Provider = cur.Provider;
             d.Model = cur.Model;
             d.PricedAs = cur.PricedAs;
-            if (reset) return cur.Clone();
+            if (reset)
+            {
+                ModelStat abs = cur.Clone();
+                abs.Absolute = true;
+                return abs;
+            }
             d.Input = cur.Input - last.Input;
             d.Output = cur.Output - last.Output;
             d.Reasoning = cur.Reasoning - last.Reasoning;
@@ -114,9 +146,6 @@ namespace OpencodeTray
     // Opencode session known to tray: received cumulatives, accumulated deltas.
     internal sealed class SessionStat
     {
-        public string Sid = string.Empty;
-        public string Project = string.Empty;
-        public string Path = string.Empty;
         public string Activity = string.Empty;
         public string Reason = string.Empty;
         public TrayState State = TrayState.Idle;
@@ -126,15 +155,12 @@ namespace OpencodeTray
         public double Cost7d;
         public bool Live;
 
-        public Dictionary<string, ModelStat> Models = new Dictionary<string, ModelStat>();
         public Dictionary<string, ModelStat> Last = new Dictionary<string, ModelStat>();
-        public Dictionary<string, ModelStat> Totals = new Dictionary<string, ModelStat>();
     }
 
     // "Instance" = project (work folder) on which opencode runs.
     internal sealed class Instance
     {
-        public string Path = string.Empty;
         public string Name = string.Empty;
         public long LastSeen;
         public bool Live;
@@ -166,6 +192,17 @@ namespace OpencodeTray
                 t.PricedAs = delta.PricedAs;
                 Totals[key] = t;
             }
+            if (delta.Absolute)
+            {
+                t.Input = delta.Input;
+                t.Output = delta.Output;
+                t.Reasoning = delta.Reasoning;
+                t.CacheRead = delta.CacheRead;
+                t.CacheWrite = delta.CacheWrite;
+                t.Cost = delta.Cost;
+                t.PricedAs = delta.PricedAs;
+                return;
+            }
             t.Add(delta);
         }
 
@@ -176,8 +213,8 @@ namespace OpencodeTray
             foreach (KeyValuePair<string, ModelStat> kv in Totals)
             {
                 ModelStat b;
-                double baseCost = Base.TryGetValue(kv.Key, out b) ? b.Cost : 0.0;
-                double v = kv.Value.Cost - baseCost;
+                double baseCost = Base.TryGetValue(kv.Key, out b) ? ModelStat.EffectiveCost(b) : 0.0;
+                double v = ModelStat.EffectiveCost(kv.Value) - baseCost;
                 if (v > 0) sum += v;
             }
             return sum;
@@ -337,14 +374,6 @@ namespace OpencodeTray
             return fallback;
         }
 
-        public static double ReadDouble(string json, string key, double fallback)
-        {
-            string v = Read(json, key);
-            if (v == null) return fallback;
-            double d;
-            if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return d;
-            return fallback;
-        }
     }
 
     // Logo: una "O" (anello) con dentro un carattere strano che ricorda un quadrato.
@@ -619,12 +648,6 @@ namespace OpencodeTray
             {
                 StateUpdate u = new StateUpdate();
                 u.State = Json.Read(body, "state");
-                u.Reason = Json.Read(body, "reason");
-                u.Pid = Json.Read(body, "pid");
-                u.Project = Json.Read(body, "project");
-                u.Cwd = Json.Read(body, "cwd");
-                u.Cost = Json.ReadDouble(body, "cost", double.NaN);
-                u.ModelsLine = Json.Read(body, "models");
                 u.Sessions = Json.Read(body, "sessions");
                 u.Timing = Json.Read(body, "timing");
                 if (string.IsNullOrEmpty(u.State)) return "stato vuoto";
@@ -680,8 +703,12 @@ namespace OpencodeTray
         private readonly Dictionary<string, Instance> _instances = new Dictionary<string, Instance>();
         // basi di conteggio salvate su disco (non si perdono al riavvio dell'app)
         private readonly Dictionary<string, Dictionary<string, ModelStat>> _baseStore = new Dictionary<string, Dictionary<string, ModelStat>>();
+        // ultimi cumulativi ricevuti per sessione: servono a non contare due
+        // volte i token quando l'app tray viene riavviata
+        private readonly Dictionary<string, Dictionary<string, ModelStat>> _lastStore = new Dictionary<string, Dictionary<string, ModelStat>>();
         private static readonly string LogFile = Path.Combine(Settings.ConfigDir, "tray.log");
         private static readonly string BaseFile = Path.Combine(Settings.ConfigDir, "cost-base.txt");
+        private static readonly string TotalsFile = Path.Combine(Settings.ConfigDir, "cost-totals.txt");
 
         private TrayState _state = TrayState.Idle;
         private string _reason = string.Empty;
@@ -703,6 +730,7 @@ namespace OpencodeTray
         {
             _settings = Settings.Load();
             LoadBases();
+            LoadCostTotals();
             _iconIdle = LogoFactory.Create(LogoFactory.IdleColor);
             _iconWorking = LogoFactory.Create(LogoFactory.WorkingColor);
             _iconAttention = LogoFactory.Create(LogoFactory.AttentionColor);
@@ -864,8 +892,10 @@ namespace OpencodeTray
         // percentuale di una categoria sul totale dei tre tempi
         private static string Pct(long part, long total)
         {
-            if (total <= 0) return "0%";
-            return Convert.ToInt32(Math.Round(100.0 * part / total)) + "%";
+            if (total <= 0 || part <= 0) return "0%";
+            int rounded = Convert.ToInt32(Math.Round(100.0 * part / total));
+            // un tempo piccolo ma non nullo non deve apparire come 0%
+            return rounded > 0 ? rounded + "%" : "<1%";
         }
 
         // "thinkingMs|commandMs|editMs" -> riga tempo in percentuali
@@ -907,7 +937,9 @@ namespace OpencodeTray
             _costItem.Text = "opencode: ca. " + Money(totalCost);
             _timeItem.Text = TimingLabel(_timing);
 
-            // elenco delle istanze (progetti): quale sta lavorando, quale e' fermo
+            // elenco delle istanze (progetti): SOLO quelle aperte e in corso
+            // (non idle). Il costo per progetto resta nella finestra Cost info.
+            int shown = 0;
             _projectsItem.DropDownItems.Clear();
             if (list.Count == 0)
             {
@@ -920,10 +952,12 @@ namespace OpencodeTray
                 list.Sort(delegate (Instance a, Instance b) { return b.LastSeen.CompareTo(a.LastSeen); });
                 foreach (Instance i in list)
                 {
-                    if (!i.Live && i.DisplayCost() <= 0) continue;
+                    if (!i.Live) continue;
+                    if (i.State == TrayState.Idle) continue;
                     ToolStripMenuItem it = new ToolStripMenuItem(InstanceLabel(i));
                     it.Enabled = false;
                     _projectsItem.DropDownItems.Add(it);
+                    shown++;
                 }
                 if (_projectsItem.DropDownItems.Count == 0)
                 {
@@ -932,7 +966,7 @@ namespace OpencodeTray
                     _projectsItem.DropDownItems.Add(none);
                 }
             }
-            _projectsItem.Text = "Istanze opencode (" + live + ")";
+            _projectsItem.Text = "Istanze opencode (" + shown + ")";
         }
 
         private string InstanceLabel(Instance i)
@@ -945,7 +979,8 @@ namespace OpencodeTray
             int n = 0;
             foreach (SessionStat s in i.Sessions.Values) if (s.Live) n++;
             string extra = n > 1 ? " - " + n + " sessioni" : "";
-            return name + " - " + state + detail + extra + " - " + Money(i.DisplayCost());
+            // niente costo qui: resta nella finestra "Cost info"
+            return name + " - " + state + detail + extra;
         }
 
         private void ResetCosts()
@@ -961,6 +996,7 @@ namespace OpencodeTray
                 }
             }
             SaveBases();
+            SaveCostTotals();
             Log("conteggio costi azzerato");
             RefreshMenu();
         }
@@ -1027,6 +1063,99 @@ namespace OpencodeTray
                     }
                 }
                 File.WriteAllText(BaseFile, sb.ToString(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        // ------------------------------------------------- totali su disco (sopravvivono al riavvio)
+        private static ModelStat ReadStatLine(string[] f, int start)
+        {
+            ModelStat m = new ModelStat();
+            m.Provider = f[start];
+            m.Model = f[start + 1];
+            m.PricedAs = f[start + 2];
+            double d;
+            m.Cost = double.TryParse(f[start + 3], NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d : 0;
+            long n;
+            long.TryParse(f[start + 4], NumberStyles.Integer, CultureInfo.InvariantCulture, out n); m.Input = n;
+            long.TryParse(f[start + 5], NumberStyles.Integer, CultureInfo.InvariantCulture, out n); m.Output = n;
+            long.TryParse(f[start + 6], NumberStyles.Integer, CultureInfo.InvariantCulture, out n); m.Reasoning = n;
+            long.TryParse(f[start + 7], NumberStyles.Integer, CultureInfo.InvariantCulture, out n); m.CacheRead = n;
+            long.TryParse(f[start + 8], NumberStyles.Integer, CultureInfo.InvariantCulture, out n); m.CacheWrite = n;
+            return m;
+        }
+
+        private static string StatLine(string tag, string prefix, ModelStat m)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append(tag).Append('|').Append(prefix).Append('|')
+              .Append(m.Provider).Append('|').Append(m.Model).Append('|').Append(m.PricedAs).Append('|')
+              .Append(m.Cost.ToString("0.000000", CultureInfo.InvariantCulture)).Append('|')
+              .Append(m.Input).Append('|').Append(m.Output).Append('|').Append(m.Reasoning).Append('|')
+              .Append(m.CacheRead).Append('|').Append(m.CacheWrite).Append('\n');
+            return sb.ToString();
+        }
+
+        private void LoadCostTotals()
+        {
+            try
+            {
+                if (!File.Exists(TotalsFile)) return;
+                foreach (string line in File.ReadAllLines(TotalsFile, Encoding.UTF8))
+                {
+                    if (line.Length == 0 || line.StartsWith("#")) continue;
+                    string[] f = line.Split('|');
+                    if (f[0] == "T" && f.Length == 11)
+                    {
+                        Dictionary<string, ModelStat> per;
+                        if (!_lastStore.TryGetValue(f[1], out per))
+                        {
+                            per = new Dictionary<string, ModelStat>();
+                            _lastStore[f[1]] = per;
+                        }
+                        ModelStat m = ReadStatLine(f, 2);
+                        per[m.Key] = m;
+                    }
+                    else if (f[0] == "C" && f.Length == 11)
+                    {
+                        string key = f[1];
+                        // istanza fantasma (home) salvata da versioni vecchie
+                        if (IsRootOrHome(key)) continue;
+                        Instance inst;
+                        if (!_instances.TryGetValue(key, out inst))
+                        {
+                            inst = new Instance();
+                            inst.Name = BaseName(key);
+                            _instances[key] = inst;
+                        }
+                        ModelStat m = ReadStatLine(f, 2);
+                        inst.Totals[m.Key] = m;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void SaveCostTotals()
+        {
+            try
+            {
+                Directory.CreateDirectory(Settings.ConfigDir);
+                StringBuilder sb = new StringBuilder();
+                sb.Append("# opencode-tray - totali e ultimi cumulativi (tipo|chiave|provider|model|pricedAs|costo|input|output|reasoning|cacheR|cacheW)\n");
+                lock (_instances)
+                {
+                    foreach (KeyValuePair<string, Instance> kv in _instances)
+                        foreach (KeyValuePair<string, ModelStat> m in kv.Value.Totals)
+                            sb.Append(StatLine("C", kv.Key, m.Value));
+                }
+                lock (_lastStore)
+                {
+                    foreach (KeyValuePair<string, Dictionary<string, ModelStat>> kv in _lastStore)
+                        foreach (KeyValuePair<string, ModelStat> m in kv.Value)
+                            sb.Append(StatLine("T", kv.Key, m.Value));
+                }
+                File.WriteAllText(TotalsFile, sb.ToString(), new UTF8Encoding(false));
             }
             catch { }
         }
@@ -1116,8 +1245,10 @@ namespace OpencodeTray
                 int live = 0;
                 foreach (SessionStat s in inst.Sessions.Values)
                 {
-                    if (!s.Live) continue;
-                    live++;
+                    if (s.Live) live++;
+                    // le finestre 24h/7gg e la proiezione NON richiedono
+                    // sessioni attive: contano l'attivita' gia' pagata nel
+                    // periodo, anche se la sessione ora e' chiusa.
                     total24 += s.Cost24h;
                     total7 += s.Cost7d;
                     if (s.FirstAt > 0 && (firstAt == 0 || s.FirstAt < firstAt)) firstAt = s.FirstAt;
@@ -1142,6 +1273,8 @@ namespace OpencodeTray
                     string label = m.Provider + "/" + m.Model;
                     if (!string.IsNullOrEmpty(m.PricedAs) && m.PricedAs != m.Model)
                         label += "  (prezzo di " + m.PricedAs + ")";
+                    else if (ModelStat.HasEstimate(m.Model))
+                        label += "  (costo stimato)";
                     Line(sb, "   " + label);
                     Field(sb, "input", inst.DisplayLong(kv.Key, "input"));
                     Field(sb, "output", inst.DisplayLong(kv.Key, "output"));
@@ -1195,8 +1328,8 @@ namespace OpencodeTray
             ModelStat m = inst.TotalOf(key);
             if (m == null) return 0.0;
             ModelStat b;
-            double baseCost = inst.Base.TryGetValue(key, out b) ? b.Cost : 0.0;
-            double v = m.Cost - baseCost;
+            double baseCost = inst.Base.TryGetValue(key, out b) ? ModelStat.EffectiveCost(b) : 0.0;
+            double v = ModelStat.EffectiveCost(m) - baseCost;
             return v > 0 ? v : 0.0;
         }
 
@@ -1358,6 +1491,21 @@ namespace OpencodeTray
             return parts.Length > 0 ? parts[parts.Length - 1] : path;
         }
 
+        // Home (o radice) = dove e' stato avviato opencode, non un progetto:
+        // una sessione li' non deve diventare un'istanza col nome dell'utente.
+        // Le sottocartelle della home sono progetti veri e restano.
+        private static bool IsRootOrHome(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return true;
+            string s = path.TrimEnd('\\', '/');
+            if (s.Length == 0) return true;
+            if (s == "/" || (s.Length == 2 && s[1] == ':')) return true;
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrEmpty(home)) return false;
+            home = home.TrimEnd('\\', '/');
+            return string.Equals(s, home, StringComparison.OrdinalIgnoreCase);
+        }
+
         // Epoch (ms) -> data locale
         private static DateTime FromEpoch(long ms)
         {
@@ -1376,18 +1524,25 @@ namespace OpencodeTray
             {
                 foreach (SessionUpdate su in updates)
                 {
-                    string path = su.Path;
-                    if (string.IsNullOrEmpty(path)) path = u.Cwd;
-                    string project = string.IsNullOrEmpty(su.Project) ? u.Project : su.Project;
-                    if (string.IsNullOrEmpty(project)) project = BaseName(path);
-                    if (string.IsNullOrEmpty(project)) project = "?";
+                    // niente fallback a process.cwd()/project dell'istanza:
+                    // sessioni senza cartella di progetto nota non devono
+                    // creare istanze fantasma (home, "?"). Si scartano.
+                    string path = su.Path ?? string.Empty;
+                    string project = su.Project ?? string.Empty;
+                    if (string.IsNullOrEmpty(project) && !string.IsNullOrEmpty(path))
+                        project = BaseName(path);
+                    if (string.IsNullOrEmpty(project)) continue;
+                    // home/radice: e' l'utente, non un progetto
+                    if (!string.IsNullOrEmpty(path) && IsRootOrHome(path)) continue;
+                    if (string.IsNullOrEmpty(path) &&
+                        string.Equals(project, BaseName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), StringComparison.OrdinalIgnoreCase))
+                        continue;
 
                     string key = InstanceKey(path, project);
                     Instance inst;
                     if (!_instances.TryGetValue(key, out inst))
                     {
                         inst = new Instance();
-                        inst.Path = path;
                         inst.Name = project;
                         _instances[key] = inst;
                         // counting baseline already saved previously
@@ -1400,17 +1555,17 @@ namespace OpencodeTray
                         Log("istanza opencode: " + (string.IsNullOrEmpty(project) ? "?" : project) + " (" + path + ")");
                     }
                     if (!string.IsNullOrEmpty(project)) inst.Name = project;
-                    if (!string.IsNullOrEmpty(path)) inst.Path = path;
 
                     SessionStat sess;
                     if (!inst.Sessions.TryGetValue(su.Sid, out sess))
                     {
                         sess = new SessionStat();
-                        sess.Sid = su.Sid;
+                        Dictionary<string, ModelStat> savedLast;
+                        if (_lastStore.TryGetValue(su.Sid, out savedLast))
+                            foreach (KeyValuePair<string, ModelStat> last in savedLast)
+                                sess.Last[last.Key] = last.Value.Clone();
                         inst.Sessions[su.Sid] = sess;
                     }
-                    sess.Project = project;
-                    sess.Path = path;
                     sess.State = ParseState(su.State);
                     sess.Reason = su.Reason ?? string.Empty;
                     sess.Activity = su.Activity ?? string.Empty;
@@ -1426,16 +1581,13 @@ namespace OpencodeTray
                         if (!sess.Last.TryGetValue(kv.Key, out last)) last = null;
                         ModelStat delta = ModelStat.Delta(kv.Value, last);
                         sess.Last[kv.Key] = kv.Value.Clone();
-                        ModelStat tot;
-                        if (!sess.Totals.TryGetValue(kv.Key, out tot))
+                        Dictionary<string, ModelStat> storePer;
+                        if (!_lastStore.TryGetValue(su.Sid, out storePer))
                         {
-                            tot = new ModelStat();
-                            tot.Provider = kv.Value.Provider;
-                            tot.Model = kv.Value.Model;
-                            tot.PricedAs = kv.Value.PricedAs;
-                            sess.Totals[kv.Key] = tot;
+                            storePer = new Dictionary<string, ModelStat>();
+                            _lastStore[su.Sid] = storePer;
                         }
-                        tot.Add(delta);
+                        storePer[kv.Key] = kv.Value.Clone();
                         inst.Accumulate(kv.Key, delta);
                     }
 
@@ -1443,6 +1595,7 @@ namespace OpencodeTray
                 }
             }
 
+            SaveCostTotals();
             Recompute(true);
         }
 

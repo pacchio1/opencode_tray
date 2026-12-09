@@ -4,6 +4,16 @@ This repository contains **OpenCode Tray**, a status and cost indicator linked t
 
 > **Layout note**: the project used to live inside `silentnotification_opencode/`. That subfolder has been flattened into the repository root: all sources, scripts, the plugin and the GNOME extension now sit at the root level (for example `plugin/opencode-tray.js`, `src/OpencodeTray.cs`, `gnome-extension/`). This file is the single source of agent instructions; the former `silentnotification_opencode/AGENTS.md` no longer exists. All paths below are relative to the repository root.
 
+## Definition of done (check before every final answer)
+
+Writing the code is not the end of a task. A task is done only when:
+
+1. The change is verified (diff/tests/installed copy) — see **Verification**.
+2. Every component you changed **and that is already running** has been restarted — see **Restart**. Tests run in a separate process and do not count as a restart.
+3. Your final message states what you restarted (or that nothing was running).
+
+Never write "fixed"/"resolved" while an old copy is still running. If a restart is not possible (for example it would kill the user's session or a process you must not touch), say so explicitly and ask the user instead of silently skipping it.
+
 ## Orientation
 
 - `plugin/opencode-tray.js`: bridge between OpenCode events and the local listener. The v2 API must export a definition with `id` and `setup(ctx)`; `server()` maintains compatibility with v1 plugins. The plugin sends state to port `47110` (override with `OPENCODE_TRAY_PORT`).
@@ -15,6 +25,7 @@ This repository contains **OpenCode Tray**, a status and cost indicator linked t
 
 ## Work rules
 
+- After changing code that is already running (tray exe, GNOME extension, Python listener, plugin), restart it before verifying: none of them hot-reloads. This is the rule most often skipped: see **Definition of done** and **Restart**.
 - Before changing a component, read the relevant README and identify the source files and installation scripts.
 - Keep the shared bridge (`plugin/`) separate from the two platform indicators (Windows and GNOME). Do not change the HTTP protocol or the state format without updating **both** listeners.
 - If you touch the plugin, verify compatibility with the actually required OpenCode API: v2 registers events and hooks via `setup(ctx)`; just adding `id` to a v1 export is not enough.
@@ -55,9 +66,15 @@ This repository contains **OpenCode Tray**, a status and cost indicator linked t
 
 **Rule: after every change, restart the component you changed.** The tests run the code in separate processes and say nothing about the copy already running: tray exe, plugin, GNOME extension and Python listener all read their code once at startup and never reload it by themselves. Running `node --test "tests/**/*.test.mjs"` is not a restart.
 
-- **Windows tray exe**: rebuild with `powershell -ExecutionPolicy Bypass -File build.ps1`, close the running `OpencodeTray.exe` (tray icon -> Esci, or stop the process) and start the new `dist\OpencodeTray.exe` (or rerun `install.ps1`). A rebuilt exe is not picked up while the old process is running.
-- **Plugin (`plugin/opencode-tray.js`)**: `opencode service restart`. Plugins are loaded once at startup: without this, OpenCode keeps running the old in-memory version.
-- **GNOME extension (`gnome-extension/extension.js`, `lib/core.js`, assets)**: `gnome-extensions disable opencode-tray@local` then `gnome-extensions enable opencode-tray@local`. On X11 `Alt+F2` + `r` also works; on Wayland disconnect/reconnect the GNOME session if the indicator does not update.
-- **Python listener (`gnome-extension/listener/opencode-tray-listener.py`)**: stop the running listener process and start it again (`bash linux-start.sh`, or `python3 gnome-extension/listener/opencode-tray-listener.py`); `extension.js` keeps reading the state file, so only the listener needs the restart.
+| Changed component | Restart | Verify the running copy |
+| --- | --- | --- |
+| Windows tray exe (`src/OpencodeTray.cs`) | `powershell -ExecutionPolicy Bypass -File build.ps1`, then `Stop-Process -Name OpencodeTray -ErrorAction SilentlyContinue`, then start `dist\OpencodeTray.exe` (or rerun `install.ps1`) | tray icon/menu visible; exe newer than the source |
+| Plugin (`plugin/opencode-tray.js`) | `opencode service restart` (plugins load once at startup) | plugin version line in `plugin-versions.log` |
+| GNOME extension (`gnome-extension/extension.js`, `lib/core.js`, assets) | `gnome-extensions disable opencode-tray@local` then `gnome-extensions enable opencode-tray@local` | `gnome-extensions info opencode-tray@local` |
+| Python listener (`gnome-extension/listener/opencode-tray-listener.py`) | `pkill -f opencode-tray-listener.py; bash linux-start.sh` (or `python3 gnome-extension/listener/opencode-tray-listener.py`) | `/tmp/opencode-tray-listener.log`, state file updates |
 
-After the restart, verify the running copy, not just the source: check the tray icon/menu, `gnome-extensions info opencode-tray@local`, or the plugin version line in `plugin-versions.log`. If GNOME still does not update, check the state with `gnome-extensions info opencode-tray@local`; on Wayland, if the status is active but the indicator does not update, disconnect and reconnect to the GNOME session.
+Notes:
+- A rebuilt exe is not picked up while the old `OpencodeTray.exe` process is running; on Windows it can also be locked, so stop it before rebuilding if the build fails.
+- `opencode service restart` restarts the server that hosts this conversation: if that would interrupt the user, run it as the last action and tell them, or ask first.
+- On X11 `Alt+F2` + `r` also reloads GNOME; on Wayland disconnect/reconnect if the indicator does not update.
+- If GNOME still does not update, check the state with `gnome-extensions info opencode-tray@local`; if the status is active but the indicator does not update, disconnect and reconnect the GNOME session.

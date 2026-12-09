@@ -4,7 +4,11 @@
  *         -> python listener -> /tmp/opencode-tray-state.json
  *         -> this extension reads the file every 2s.
  *
- * States: idle (gray/black) / working (green) / attention (yellow).
+ * The aggregation (sessions, cost deltas, baselines, report) lives in
+ * lib/core.js, a pure-JS port of src/OpencodeTray.cs. This file is only the
+ * GNOME shell: icon, menu, notifications, autostart and the cost window.
+ *
+ * States: idle (black) / working (green) / attention (yellow) / quota (red).
  */
 
 import GObject from 'gi://GObject';
@@ -18,39 +22,51 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const STATE_FILE = '/tmp/opencode-tray-state.json';
-const SETTINGS_DIR = GLib.get_home_dir() + '/.config/opencode-tray';
-const SETTINGS_FILE = SETTINGS_DIR + '/settings.json';
-const DEFAULT_HEARTBEAT_SEC = 25;
+import * as Core from './lib/core.js';
 
-// Posizione nel pannello di destra: 4 = quarta icona partendo da sinistra.
+const STATE_FILE = GLib.getenv('OPENCODE_TRAY_STATE_FILE') || '/tmp/opencode-tray-state.json';
+const CONFIG_DIR = GLib.getenv('OPENCODE_TRAY_CONFIG_DIR') ||
+    GLib.get_home_dir() + '/.config/opencode-tray';
+const SETTINGS_FILE = CONFIG_DIR + '/settings.json';
+const TOTALS_FILE = CONFIG_DIR + '/cost-totals.json';
+const BASE_FILE = CONFIG_DIR + '/cost-base.json';
+const REPORT_FILE = CONFIG_DIR + '/cost-report.txt';
+const LOG_FILE = CONFIG_DIR + '/tray.log';
+const AUTOSTART_FILE = GLib.get_home_dir() + '/.config/autostart/opencode-tray.desktop';
+
+// Panel position on the right: 4 = fourth icon from the left.
 const PANEL_INDEX = 4;
 
-// Posizionamenti offerti dal menu (sezione + indice).
 const POSITIONS = {
     left: {section: 'right', index: 0},
     center: {section: 'center', index: 0},
     right: {section: 'right', index: PANEL_INDEX},
 };
 
-let _decoder = null;
+// Position from the raw settings: the "index" key overrides the default so
+// the left position is configurable on GNOME too.
+function positionOf(raw) {
+    const s = raw ?? {};
+    const cfg = {...(POSITIONS[s.position] ?? POSITIONS.right)};
+    const index = Number(s.index);
+    if (Number.isFinite(index)) cfg.index = Math.max(0, Math.trunc(index));
+    return cfg;
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8');
+
 function decode(bytes) {
-    if (_decoder === null)
-        _decoder = new TextDecoder('utf-8');
-    if (bytes instanceof Uint8Array)
-        return _decoder.decode(bytes);
-    // GLib.Bytes (vecchie versioni)
-    return _decoder.decode(bytes.get_data());
+    if (bytes instanceof Uint8Array) return decoder.decode(bytes);
+    return decoder.decode(bytes.get_data());
 }
 
 function readJson(path) {
     try {
         const file = Gio.File.new_for_path(path);
-        if (!file.query_exists(null))
-            return null;
+        if (!file.query_exists(null)) return null;
         const [ok, contents] = file.load_contents(null);
-        if (!ok || !contents)
-            return null;
+        if (!ok || !contents) return null;
         return JSON.parse(decode(contents));
     } catch (_e) {
         return null;
@@ -60,87 +76,64 @@ function readJson(path) {
 function ensureDir(path) {
     try {
         const dir = Gio.File.new_for_path(path);
-        if (!dir.query_exists(null))
-            dir.make_directory_with_parents(null);
+        if (!dir.query_exists(null)) dir.make_directory_with_parents(null);
     } catch (_e) {}
 }
 
-function writeJson(path, obj) {
+function writeText(path, text) {
     try {
-        ensureDir(path.substring(0, path.lastIndexOf('/')));
-        const file = Gio.File.new_for_path(path);
-        file.replace_contents(
-            JSON.stringify(obj, null, 2),
-            null, false,
-            Gio.FileCreateFlags.REPLACE_DESTINATION,
-            null);
-    } catch (_e) {}
+        const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        if (at > 0) ensureDir(path.substring(0, at));
+        Gio.File.new_for_path(path).replace_contents(
+            encoder.encode(text), null, false,
+            Gio.FileCreateFlags.REPLACE_DESTINATION, null);
+        return true;
+    } catch (_e) {
+        return false;
+    }
+}
+
+function writeJson(path, obj) {
+    return writeText(path, JSON.stringify(obj, null, 2));
+}
+
+function shellQuote(text) {
+    return "'" + String(text).replace(/'/g, "'\\''") + "'";
 }
 
 function openFolder(path) {
     try {
-        Gio.AppInfo.launch_default_for_uri(
-            Gio.File.new_for_path(path).get_uri(), null);
+        Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), null);
     } catch (_e) {}
 }
 
-function stateLabel(state) {
-    if (state === 'quota')
-        return 'crediti esauriti';
-    if (state === 'working')
-        return 'lavorando';
-    if (state === 'attention')
-        return 'attenzione';
-    return 'inattivo';
+function appendLog(message) {
+    try {
+        ensureDir(CONFIG_DIR);
+        const stream = Gio.File.new_for_path(LOG_FILE)
+            .append_to(Gio.FileCreateFlags.NONE, null);
+        const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        stream.write_all(encoder.encode(`${stamp}  ${message}\n`), null);
+        stream.close(null);
+    } catch (_e) {}
 }
 
-// percentuale di una categoria sul totale dei tre tempi
-function pct(part, total) {
-    if (total <= 0) return '0%';
-    return `${Math.round(100 * part / total)}%`;
-}
-
-// "thinkingMs|commandMs|editMs" -> riga tempo in percentuali
-function timingLabel(raw) {
-    const p = String(raw ?? '').split('|');
-    const v = [Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0];
-    const total = v[0] + v[1] + v[2];
-    return `tempo: thinking ${pct(v[0], total)} - comando ${pct(v[1], total)} - edit ${pct(v[2], total)}`;
-}
-
-// Una riga per sessione, inviata dal plugin:
-// sid|project|cwd|state|reason|activity|cost24|cost7|firstAt|models
-function parseSessions(raw) {
-    const out = [];
-    if (Array.isArray(raw)) {
-        for (const s of raw) {
-            if (s && typeof s === 'object') {
-                out.push({
-                    id: String(s.id ?? ''),
-                    project: String(s.project ?? '?'),
-                    state: String(s.state ?? 'idle'),
-                    reason: String(s.reason ?? ''),
-                    activity: String(s.activity ?? ''),
-                });
-            }
-        }
-        return out;
+// Reads the atomic state file and its mtime (used when the payload has no ts).
+function readStateFile() {
+    try {
+        const file = Gio.File.new_for_path(STATE_FILE);
+        if (!file.query_exists(null)) return null;
+        const [ok, contents] = file.load_contents(null);
+        if (!ok || !contents) return null;
+        let mtime = 0;
+        try {
+            const info = file.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null);
+            mtime = Number(info.get_attribute_uint64('time::modified')) * 1000;
+        } catch (_e) {}
+        return {data: JSON.parse(decode(contents)), mtime};
+    } catch (_e) {
+        return null;
     }
-    if (typeof raw === 'string') {
-        for (const line of raw.split('\n')) {
-            if (!line.trim())
-                continue;
-            const p = line.split('|');
-            out.push({
-                id: p[0] ?? '',
-                project: p[1] || '?',
-                state: p[3] || 'idle',
-                reason: p[4] ?? '',
-                activity: p[5] ?? '',
-            });
-        }
-    }
-    return out;
 }
 
 const Indicator = GObject.registerClass(
@@ -148,36 +141,36 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
     _init(extension) {
         super._init(0.0, 'opencode-tray', false);
         this._ext = extension;
+        this._settings = Core.parseSettings(readJson(SETTINGS_FILE) || {});
 
         this._state = 'idle';
-        this._live = 0;
-        this._cost = 0.0;
-        this._timing = '';
-        this._sessions = [];
-        this._flashId = 0;
-        this._pulseOn = false;
+        this._reason = '';
+        this._model = new Core.TrayModel({homeDir: GLib.get_home_dir()});
+        // bases first, then totals: same order as the Windows startup
+        const bases = readJson(BASE_FILE);
+        if (bases) this._model.loadBasesJSON(bases);
+        const totals = readJson(TOTALS_FILE);
+        if (totals) this._model.loadTotalsJSON(totals);
+        this._savedTotals = JSON.stringify(this._model.toTotalsJSON());
 
-        // Icona nel pannello: SVG colorato, sempre visibile
         this._icon = new St.Icon({
-            gicon: Gio.icon_new_for_string(
-                this._ext.path + '/assets/icon-idle.svg'),
+            gicon: Gio.icon_new_for_string(this._ext.path + '/assets/icon-idle.svg'),
             style_class: 'system-status-icon opencode-tray-icon',
         });
         this.add_child(this._icon);
 
-        // --- menu ---
+        // --- menu (same items and order as the Windows tray) ---
         this._statusItem = new PopupMenu.PopupMenuItem('status: inactive', {reactive: false});
         this.menu.addMenuItem(this._statusItem);
 
         this._costItem = new PopupMenu.PopupMenuItem('opencode: ca. 0.00 $', {reactive: false});
         this.menu.addMenuItem(this._costItem);
 
-        // tempo cumulativo: modello (thinking), comandi, modifiche ai file
         this._timeItem = new PopupMenu.PopupMenuItem(
             'tempo: thinking 0% - comando 0% - edit 0%', {reactive: false});
         this.menu.addMenuItem(this._timeItem);
 
-        this._projectsItem = new PopupMenu.PopupSubMenuMenuItem('Istanze opencode');
+        this._projectsItem = new PopupMenu.PopupSubMenuMenuItem('Istanze opencode (0)');
         this.menu.addMenuItem(this._projectsItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
@@ -196,7 +189,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         this._posItems = {};
         const posLabels = {
             left: 'Left',
-            center: "Center (next to clock)",
+            center: 'Center (next to clock)',
             right: 'Right',
         };
         for (const key of ['left', 'center', 'right']) {
@@ -210,25 +203,25 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
-        const s = readJson(SETTINGS_FILE) ?? {};
-
         this._balloonItem = new PopupMenu.PopupSwitchMenuItem(
-            'Popup di notifica', !!s.balloon);
+            'Popup di notifica', !!this._settings.balloon);
         this._balloonItem.connect('toggled', (_i, v) => this._setOpt('balloon', v));
         this.menu.addMenuItem(this._balloonItem);
 
         this._soundItem = new PopupMenu.PopupSwitchMenuItem(
-            'Suono di avviso', !!s.sound);
+            'Suono di avviso', !!this._settings.sound);
         this._soundItem.connect('toggled', (_i, v) => this._setOpt('sound', v));
         this.menu.addMenuItem(this._soundItem);
 
+        // Kept for parity with the Windows menu; on GNOME the colour is fixed
+        // (no blink) by design, so this switch has no visual effect.
         this._flashItem = new PopupMenu.PopupSwitchMenuItem(
-            'Icona lampeggiante in attesa', !!s.flash);
+            'Icona lampeggiante in attesa', !!this._settings.flash);
         this._flashItem.connect('toggled', (_i, v) => this._setOpt('flash', v));
         this.menu.addMenuItem(this._flashItem);
 
         this._autostartItem = new PopupMenu.PopupSwitchMenuItem(
-            'Avvia con la sessione', !!s.startWithSession);
+            'Avvia con la sessione', !!this._settings.startWithSession);
         this._autostartItem.connect('toggled', (_i, v) => this._setOpt('startWithSession', v));
         this.menu.addMenuItem(this._autostartItem);
 
@@ -244,7 +237,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._instItem);
 
         this._logItem = new PopupMenu.PopupMenuItem('Apri configurazione tray');
-        this._logItem.connect('activate', () => openFolder(SETTINGS_DIR));
+        this._logItem.connect('activate', () => openFolder(CONFIG_DIR));
         this.menu.addMenuItem(this._logItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
@@ -270,21 +263,18 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
     _refreshPosition() {
         const pos = readJson(SETTINGS_FILE)?.position ?? 'right';
-        for (const [key, item] of Object.entries(this._posItems))
+        for (const [key, item] of Object.entries(this._posItems)) {
             item.setOrnament(pos === key
                 ? PopupMenu.Ornament.CHECK
                 : PopupMenu.Ornament.NONE);
+        }
     }
 
     _moveTo(key) {
-        const cfg = POSITIONS[key] ?? POSITIONS.right;
         const s = readJson(SETTINGS_FILE) ?? {};
         s.position = key;
-        // indice configurabile anche su sinistra (default da POSITIONS)
-        if (s.index !== undefined && s.index !== null) {
-            cfg.index = Number(s.index);
-        }
         writeJson(SETTINGS_FILE, s);
+        const cfg = positionOf(s);
         this._ext.reposition(cfg.section, cfg.index);
         this._refreshPosition();
     }
@@ -293,139 +283,166 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         const s = readJson(SETTINGS_FILE) ?? {};
         s[key] = !!value;
         writeJson(SETTINGS_FILE, s);
+        this._settings[key] = !!value;
+        if (key === 'startWithSession') this._syncAutostart(!!value);
+    }
+
+    // Same meaning as the Windows Startup shortcut: presence of the .desktop
+    // file starts the listener with the session.
+    _syncAutostart(on) {
+        try {
+            if (!on) {
+                Gio.File.new_for_path(AUTOSTART_FILE).delete(null);
+                appendLog('autostart disattivato');
+                return;
+            }
+            const listener = shellQuote(this._ext.path + '/listener/opencode-tray-listener.py');
+            writeText(AUTOSTART_FILE, [
+                '[Desktop Entry]',
+                'Type=Application',
+                'Name=OpenCode Tray',
+                `Exec=bash -c "python3 ${listener} &"`,
+                'Hidden=false',
+                'X-GNOME-Autostart-enabled=true',
+                '',
+            ].join('\n'));
+            appendLog('autostart attivato');
+        } catch (_e) {}
+    }
+
+    _saveTotals() {
+        const json = this._model.toTotalsJSON();
+        const text = JSON.stringify(json);
+        if (text === this._savedTotals) return;
+        this._savedTotals = text;
+        writeJson(TOTALS_FILE, json);
     }
 
     _onReset() {
-        ensureDir(SETTINGS_DIR);
-        writeJson(SETTINGS_DIR + '/cost-base.json', {
-            resetAt: Date.now(),
-            version: 1,
-        });
+        this._model.resetCosts();
+        writeJson(BASE_FILE, this._model.toBasesJSON());
+        this._saveTotals();
+        appendLog('conteggio costi azzerato');
+        this._refreshMenu();
     }
 
     _onInfo() {
+        const report = this._model.buildReport(Date.now());
+        writeText(REPORT_FILE, report);
         try {
-            GLib.spawn_command_line_async(
-                `python3 "${this._ext.path}/cost-info-window.py" "${STATE_FILE}"`);
+            const win = shellQuote(this._ext.path + '/cost-info-window.py');
+            GLib.spawn_command_line_async(`python3 ${win} ${shellQuote(REPORT_FILE)}`);
         } catch (_e) {}
     }
 
     _poll() {
-        const d = readJson(STATE_FILE);
-        if (!d)
-            return;
-
-        let state = String(d.state ?? 'idle').toLowerCase();
-        if (!['idle', 'working', 'attention', 'quota'].includes(state))
-            state = 'idle';
-
-        // heartbeat: if file is old, opencode is gone
-        const hb = (readJson(SETTINGS_FILE)?.heartbeatTimeoutSec) ||
-                   DEFAULT_HEARTBEAT_SEC;
-        const ts = Number(d.ts ?? 0);
-        if (ts > 0 && (Date.now() - ts) > hb * 1000) {
-            state = 'idle';
+        this._settings = Core.parseSettings(readJson(SETTINGS_FILE) || {});
+        const st = readStateFile();
+        if (st) {
+            const d = Core.readStatePayload(st.data);
+            // The file stays on disk after opencode closes: only fresh
+            // payloads refresh the session last-seen, otherwise the icon
+            // would never time out (the Windows server just stops sending).
+            const ts = d.ts || st.mtime;
+            const fresh = ts === 0 ||
+                (Date.now() - ts) <= this._settings.heartbeatTimeoutSec * 1000;
+            if (fresh) {
+                // every heartbeat is applied: it refreshes the session
+                // last-seen even when the cumulative values did not change
+                const changed = this._model.applyUpdate(d, Date.now());
+                if (changed) this._saveTotals();
+            }
         }
 
-        this._sessions = parseSessions(d.sessions);
-        this._live = this._sessions.length;
-        this._cost = Number(d.cost ?? 0) || 0;
-        this._timing = String(d.timing ?? '');
-
-        if (state !== this._state) {
-            this._state = state;
-            this._applyState();
-        }
+        const agg = this._model.recompute(
+            Date.now(), this._settings.heartbeatTimeoutSec);
+        this._applyAggregate(agg.state, agg.reason);
         this._refreshMenu();
+    }
+
+    _applyAggregate(state, reason) {
+        if (state === this._state) {
+            this._reason = reason;
+            return;
+        }
+        const previous = this._state;
+        this._state = state;
+        this._reason = reason;
+        this._applyState();
+        appendLog(`stato -> ${state}${reason ? ` (${reason})` : ''}`);
+        if (state === 'attention' && previous !== 'attention')
+            this._alert(reason);
+    }
+
+    _alert(reason) {
+        if (this._settings.balloon) {
+            try {
+                Main.notify('opencode - attenzione', Core.alertText(reason));
+            } catch (_e) {}
+        }
+        if (this._settings.sound) {
+            try {
+                GLib.spawn_command_line_async('canberra-gtk-play -i dialog-warning');
+            } catch (_e) {
+                try {
+                    GLib.spawn_command_line_async(
+                        'paplay /usr/share/sounds/freedesktop/stereo/dialog-warning.oga');
+                } catch (_e2) {}
+            }
+        }
+        // flash intentionally not implemented: fixed colour on GNOME.
     }
 
     _applyState() {
         let file = 'icon-idle';
-        if (this._state === 'quota')
-            file = 'icon-quota';
-        else if (this._state === 'working')
-            file = 'icon-working';
-        else if (this._state === 'attention')
-            file = 'icon-attention';
+        if (this._state === 'quota') file = 'icon-quota';
+        else if (this._state === 'working') file = 'icon-working';
+        else if (this._state === 'attention') file = 'icon-attention';
 
         this._icon.gicon = Gio.icon_new_for_string(
             `${this._ext.path}/assets/${file}.svg`);
-
-        this._stopFlash();
-        // lampeggio disattivato: colore fisso (come richiesto)
-        // if (this._state === 'attention' &&
-        //     (readJson(SETTINGS_FILE)?.flash))
-        //     this._startFlash();
-    }
-
-    _startFlash() {
-        let on = true;
-        this._pulseOn = false;
-        this._flashId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
-            on = !on;
-            this._icon.opacity = on ? 255 : 60;
-            return GLib.SOURCE_CONTINUE;
-        });
-        GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 7, () => {
-            this._stopFlash();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    _stopFlash() {
-        if (this._flashId) {
-            GLib.source_remove(this._flashId);
-            this._flashId = 0;
-        }
         this._icon.opacity = 255;
     }
 
-    _refreshMenu() {
-        this._statusItem.label.text =
-            `stato: ${stateLabel(this._state)} - ${this._live} istanze opencode`;
-        this._costItem.label.text =
-            `opencode: ca. ${this._cost.toFixed(2)} $`;
-        this._timeItem.label.text = timingLabel(this._timing);
+    _syncSwitch(item, value) {
+        if (item.state === value) return;
+        // older GNOME versions may not expose setToggleState
+        if (typeof item.setToggleState === 'function') item.setToggleState(value);
+        else item.state = value;
+    }
 
+    _refreshMenu() {
+        // like Windows RefreshMenu: the switches follow the settings file
+        this._syncSwitch(this._balloonItem, this._settings.balloon);
+        this._syncSwitch(this._soundItem, this._settings.sound);
+        this._syncSwitch(this._flashItem, this._settings.flash);
+        this._syncSwitch(this._autostartItem, this._settings.startWithSession);
+
+        const live = this._model.liveCount();
+        this._statusItem.label.text =
+            `stato: ${Core.stateLabel(this._state)} - ${live} istanze opencode`;
+        this._costItem.label.text =
+            `opencode: ca. ${Core.money(this._model.displayCost())}`;
+        this._timeItem.label.text = Core.timingLabel(this._model.timing);
+
+        const list = this._model.instanceList();
+        this._projectsItem.label.text = `Istanze opencode (${list.length})`;
         this._projectsItem.menu.removeAll();
 
-        if (this._sessions.length === 0) {
-            const none = new PopupMenu.PopupMenuItem(
-                'nessuna istanza opencode attiva', {reactive: false});
-            this._projectsItem.menu.addMenuItem(none);
+        if (list.length === 0) {
+            this._projectsItem.menu.addMenuItem(
+                new PopupMenu.PopupMenuItem(
+                    'nessuna istanza opencode attiva', {reactive: false}));
             return;
         }
-
-        const groups = new Map();
-        for (const s of this._sessions) {
-            const name = s.project || '?';
-            let g = groups.get(name);
-            if (!g) {
-                g = {count: 0, active: false, reason: ''};
-                groups.set(name, g);
-            }
-            g.count++;
-            if (s.state === 'working' || s.state === 'attention')
-                g.active = true;
-            if (s.reason && !g.reason)
-                g.reason = s.reason;
-        }
-
-        const names = [...groups.keys()].sort();
-        for (const name of names) {
-            const g = groups.get(name);
-            let txt = `${name} ${g.active ? '[lavorando]' : '[fermo]'}`;
-            if (g.count > 1)
-                txt += ` (${g.count} sessioni)`;
-            if (g.reason)
-                txt += `: ${g.reason}`;
-            const item = new PopupMenu.PopupMenuItem(txt, {reactive: false});
-            this._projectsItem.menu.addMenuItem(item);
+        for (const inst of list) {
+            this._projectsItem.menu.addMenuItem(
+                new PopupMenu.PopupMenuItem(
+                    this._model.instanceLabel(inst), {reactive: false}));
         }
     }
 
     destroy() {
-        this._stopFlash();
         if (this._pollId) {
             GLib.source_remove(this._pollId);
             this._pollId = 0;
@@ -437,17 +454,15 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 export default class OpencodeTrayExtension extends Extension {
     enable() {
         this._indicator = new Indicator(this);
-        const pos = readJson(SETTINGS_FILE)?.position ?? 'right';
-        const cfg = POSITIONS[pos] ?? POSITIONS.right;
+        const cfg = positionOf(readJson(SETTINGS_FILE));
         Main.panel.addToStatusArea(
             'opencode-tray', this._indicator, cfg.index, cfg.section);
     }
 
-    // Sposta l'indicatore a shell viva (nessun logout necessario).
+    // Moves the indicator while the shell is running (no logout needed).
     reposition(section, index) {
         const actor = this._indicator;
-        if (!actor)
-            return;
+        if (!actor) return;
 
         const panel = Main.panel;
         const boxes = {
@@ -456,12 +471,10 @@ export default class OpencodeTrayExtension extends Extension {
             right: panel._rightBox,
         };
         const box = boxes[section] ?? panel._rightBox;
-        if (!box)
-            return;
+        if (!box) return;
 
         const parent = actor.get_parent();
-        if (parent)
-            parent.remove_child(actor);
+        if (parent) parent.remove_child(actor);
 
         const n = box.get_n_children();
         const i = Math.max(0, Math.min(index, n));

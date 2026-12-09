@@ -1,0 +1,45 @@
+{
+  "valuta": "$ per 1 milione di token",
+  "modelli": {
+    "hy4-flash-free": {
+      "input": 0.035,
+      "output": 0.1405,
+      "cache": 0.0015,
+      "valutato_come": "openrouter/tencent/hy4-flash",
+      "fonte": "listino opencode/models.json",
+      "stima": false
+    },
+    "beam-free": {
+      "input": 0.3,
+      "output": 1,
+      "cache": 0.04,
+      "valutato_come": "openrouter/reflection/beam-1.0-501b-a23b",
+      "fonte": "listino opencode/models.json",
+      "stima": false
+    },
+    "deepseek-v4.1-flash-free": {
+      "input": 0.3,
+      "output": 1.2,
+      "cache": 0.006,
+      "valutato_come": "opencode/deepseek-v4.1-flash",
+      "fonte": "listino opencode/models.json",
+      "stima": false
+    },
+    "minimax-m3.1-flash-free": {
+      "input": 0.15,
+      "output": 0.6,
+      "cache": 0.015,
+      "valutato_come": "opencode-go/minimax-m3.1-flash",
+      "fonte": "listino opencode/models.json",
+      "stima": false
+    },
+    "iceman-free": {
+      "input": 0.15,
+      "output": 0.6,
+      "cache": 0.015,
+      "valutato_come": null,
+      "fonte": "nessun gemello a pagamento nel registry: valori stimati (classe flash, allineati a minimax-m3.1-flash)",
+      "stima": true
+    }
+  }
+}

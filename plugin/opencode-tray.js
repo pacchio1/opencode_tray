@@ -1,12 +1,14 @@
 /**
  * opencode-tray - plugin bridge
  *
- * Sends opencode session state to the icon in the Windows notification area:
+ * Sends opencode session state to the tray (Windows notification area or
+ * GNOME Shell panel):
  *
  *   idle      -> black icon    (finished / waiting for you to write)
  *   working   -> green icon    (working: model or tool running)
  *   attention -> yellow icon   (really needs your response: question,
  *                               permission, error, unstable connection)
+ *   quota     -> red icon      (opencode credits exhausted)
  *
  * Yellow stays on until the request is satisfied, so it does NOT turn on
  * at every end of turn: if opencode has simply finished writing and is waiting
@@ -36,13 +38,13 @@ const INSTANCE = String(process.pid || "0")
 
 // plugin version: tray does not use it, only to verify which
 // version was loaded in memory by each opencode process
-const PLUGIN_V = 14
+const PLUGIN_V = 16
 
 const REASON_QUESTION = "opencode asks you for a response"
 const REASON_PERMISSION = "opencode asks for a permission"
 const REASON_ERROR = "error during execution"
 const REASON_RETRY = "unstable connection: retrying"
-const REASON_QUOTA = "opencode credits exhausted (usage limit reached)"
+const REASON_QUOTA = "opencode free limit reached (credits exhausted)"
 
 // opencode segnala il esaurimento crediti con errori tipo:
 //   "AI.Error.QuotaExceeded: Free usage limit reached... subscribe to OpenCode Go"
@@ -76,7 +78,7 @@ let inFlight = false
 let pending = null
 let lastEventAt = Date.now()
 
-// messageID -> { providerID, modelID, sessionID, cwd, project }
+// messageID -> { providerID, modelID, cwd }
 // The model is in the assistant message.
 const msgModel = new Map()
 
@@ -93,8 +95,8 @@ const buckets = new Map()
 // stesso step e viene potato a 14 giorni.
 const seenSteps = new Map()
 
-// Session metadata (sid -> { project, cwd, firstAt }): saved to disk
-// so total does not restart from zero when opencode is restarted.
+// Session metadata (sid -> { project, cwd, firstAt, timing }): saved to disk
+// so total and working time do not restart from zero when opencode restarts.
 const sessionMeta = new Map()
 
 const BUCKET_KEEP_MS = 31 * 24 * 3600 * 1000
@@ -243,7 +245,8 @@ function rateFor(providerID, modelID) {
   if (twin) return { price: twin.price, as: twin.modelID }
   // fallback: stesso modelID sotto un altro provider
   const suffix = "\u0000" + modelID
-  for (const k of Object.keys(t)) if (k.endsWith(suffix)) return { price: t[k], as: modelID }
+  for (const k of Object.keys(t))
+    if (k.endsWith(suffix) && hasRate(t[k])) return { price: t[k], as: modelID }
   return null
 }
 
@@ -252,7 +255,8 @@ function rateFor(providerID, modelID) {
 function ratesFor(price, inputTokens) {
   let p = price
   if (!p) return p
-  if (p.context_over_200k && inputTokens > 200000) return p.context_over_200k
+  // le "tiers" esplicite hanno precedenza: fascia di prezzo quando il
+  // contesto supera la soglia indicata (es. size=512000 per contesti >512k).
   if (Array.isArray(p.tiers) && p.tiers.length > 0) {
     let best = null
     for (const t of p.tiers) {
@@ -262,14 +266,27 @@ function ratesFor(price, inputTokens) {
       if (!best || size > best.size) best = { size: size, rates: t }
     }
     if (best) return best.rates
+    return p
   }
+  // fallback legacy: senza "tiers", soglia fissa a 200k contesto
+  if (p.context_over_200k && inputTokens > 200000) return p.context_over_200k
   return p
 }
 
 function tierSize(tier) {
-  if (!tier || typeof tier !== "string") return 0
-  const m = /size=(\d+)/.exec(tier)
-  return m ? parseInt(m[1], 10) : 0
+  if (!tier) return 0
+  if (typeof tier === "string") {
+    const m = /size=(\d+)/.exec(tier)
+    return m ? parseInt(m[1], 10) : 0
+  }
+  if (typeof tier === "object") {
+    // opencode: { type: "context", size: N }
+    if (tier.type && tier.type !== "context") return 0
+    if (tier.size == null) return 0
+    const n = parseInt(tier.size, 10)
+    return isNaN(n) ? 0 : n
+  }
+  return 0
 }
 
 // Stima il costo di uno step dai token per milione, secondo il listino.
@@ -278,10 +295,16 @@ function tierSize(tier) {
 // Se il modello non e' nel listino si usa il costo dichiarato dal provider
 // (part.cost), che e' gia' il costo dello step (NON quello del messaggio:
 // quello moltiplicato per gli step gonfierebbe la stima).
-function estimateCost(u) {
-  const r = rateFor(u.providerID, u.modelID)
-  if (!r) return u.providerCost || 0
-  const price = ratesFor(r.price, u.input || 0)
+// Modelli senza gemello a pagamento nel listino opencode (e senza alias):
+// prezzi STIMATI ($/1M token) per i modelli "free". La stima resta segnata
+// come "costo stimato": serve comunque a non lasciare i costi a zero.
+const ESTIMATED_RATES = {
+  // nessun modello iceman a pagamento nel registry: classe flash, allineato
+  // a minimax-m3.1-flash (cache_write, se presente, va al prezzo di input).
+  "iceman-free": { input: 0.15, output: 0.6, cache_read: 0.015 },
+}
+
+function costForPrice(price, u) {
   const inRate = price.input || 0
   const outRate = price.output || 0
   const crRate = price.cache_read != null ? price.cache_read : inRate
@@ -293,6 +316,23 @@ function estimateCost(u) {
     (u.cacheRead || 0) * crRate +
     (u.cacheWrite || 0) * cwRate
   return cost / 1e6
+}
+
+function estimateCost(u) {
+  const r = rateFor(u.providerID, u.modelID)
+  if (r) {
+    // la scelta della fascia di prezzo dipende dal contesto TOTALE del
+    // prompt (input + cache letta + cache scritta), non solo dall'input
+    // non cached.
+    const totalInput = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0)
+    return costForPrice(ratesFor(r.price, totalInput), u)
+  }
+  // Nessun listino (neanche gemello a pagamento): prezzo stimato se noto,
+  // altrimenti costo dichiarato dal provider (part.cost), di norma 0 per i
+  // modelli gratis. part.cost e' gia' il costo dello step, NON del messaggio.
+  const est = ESTIMATED_RATES[u.modelID || ""]
+  if (est) return costForPrice(est, u)
+  return u.providerCost || 0
 }
 
 // Restituisce l'ID del modello il cui prezzo viene applicato (uguale al modello,
@@ -385,11 +425,6 @@ function bucketKey(ts) {
   return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours())
 }
 
-// Totali cumulativi per sessione (dal vivo, senza finestre temporali).
-function aggregate() {
-  return acc
-}
-
 function totalCost() {
   let total = 0
   for (const per of acc.values()) for (const a of per.values()) total += a.cost
@@ -439,6 +474,15 @@ function sessionsLine() {
     const e = sessions.get(sid) || { state: "idle", reason: "", project: "", cwd: "", activity: "" }
     const meta = metaOf(sid)
     const per = acc.get(sid)
+    // sessioni senza cartella di progetto nota: non inviarle (il tray
+    // attribuirebbe i loro dati a istanze fantasma come home / "?").
+    // I loro costi restano accumulati e verranno inviati appena si sa dove
+    // la sessione lavora.
+    const cwd = e.cwd || meta.cwd || ""
+    const proj = e.project || meta.project || ""
+    if (!cwd && !proj) continue
+    // never report the home folder as a project (see isRootOrHome)
+    if (cwd && isRootOrHome(cwd)) continue
     const recs = []
     if (per) {
       for (const a of per.values()) {
@@ -450,7 +494,7 @@ function sessionsLine() {
       }
     }
     lines.push([
-      clean(sid), clean(e.project || meta.project || ""), clean(e.cwd || meta.cwd || ""),
+      clean(sid), clean(proj), clean(cwd),
       e.state || "idle", clean(e.reason || ""), clean(e.activity || ""),
       windowCost(sid, 24 * 3600 * 1000),
       windowCost(sid, 7 * 24 * 3600 * 1000),
@@ -550,9 +594,11 @@ async function loadState() {
       }
     }
     // Ricalcola i costi M con il listino/alias corrente (corregge totali storici
-    // quando vengono aggiunti gemelli a pagamento) e scala i bucket per sessione.
+    // quando vengono aggiunti gemelli a pagamento). NOTA: i bucket orari B NON
+    // vengono riscalati: i valori B non hanno la granularita' per modello per
+    // ora; un riscalamento di sessione spalmerebbe la differenza di un modello
+    // sugli altri. Le variazioni valgono per i bucket scritti da ora in poi.
     let repriced = 0
-    const sessionDelta = new Map()
     for (const f of pendingM) {
       const sid = f[1]
       let per = acc.get(sid)
@@ -582,26 +628,15 @@ async function loadState() {
         providerCost: 0,
       })
       const as = pricedAsFor(a.providerID, a.modelID)
-      if (Math.abs(computed - a.cost) > 1e-9 || as !== a.pricedAs) {
-        sessionDelta.set(sid, (sessionDelta.get(sid) || 0) + (computed - a.cost))
+      // i valori salvati sono arrotondati a 1e-6 (round6): una differenza
+      // sotto 1e-4 e' solo rumore di arrotondamento, non una variazione di
+      // listino; non forzare la rivalutazione e il riscalamento dei bucket.
+      if (Math.abs(computed - a.cost) > 1e-4 || as !== a.pricedAs) {
         a.cost = computed
         a.pricedAs = as
         repriced++
       }
       per.set(a.providerID + "\u0000" + a.modelID, a)
-    }
-    for (const [sid, delta] of sessionDelta) {
-      const perB = buckets.get(sid)
-      if (!perB || perB.size === 0) continue
-      let bucketSum = 0
-      for (const v of perB.values()) bucketSum += v
-      const mSum = Array.from((acc.get(sid) || new Map()).values()).reduce((s, x) => s + x.cost, 0)
-      if (bucketSum > 1e-12) {
-        const ratio = (bucketSum + delta) / bucketSum
-        for (const [k, v] of perB) perB.set(k, v * ratio)
-      } else if (mSum > 1e-12) {
-        perB.set(bucketKey(Date.now()), mSum)
-      }
     }
     if (repriced > 0) stateDirty = true
     await diag(
@@ -687,7 +722,6 @@ async function saveState() {
 }
 
 // diagnostica: scrive una riga in plugin-events.log (solo prime occorrenze/riepiloghi)
-let diagCount = 0
 async function diag(line) {
   try {
     const fs = await import("node:fs")
@@ -776,21 +810,67 @@ function recompute() {
 function entryOf(sid) {
   let entry = sessions.get(sid)
   if (!entry) {
-    const cwd = process.cwd() || ""
+    // cartella di progetto sconosciuta finche' l'evento non la dice:
+    // NON inventare process.cwd()/home: creerebbe istanze fantasma
+    // (es. "consulente.it", "?"). Si inviano sessioni solo quando si sa
+    // dove stanno (vedi sessionsLine).
     const meta = sessionMeta.get(sid)
     entry = {
       state: "idle",
       reason: "",
       pending: "",
-      cwd: (meta && meta.cwd) || cwd,
-      project: (meta && meta.project) || project(),
+      cwd: (meta && meta.cwd) || "",
+      project: (meta && meta.project) || "",
       activity: "",
       timer: null,
+      quotaUntil: 0,
       lastModel: null,
     }
     sessions.set(sid, entry)
   }
   return entry
+}
+
+function baseName(dir) {
+  const s = String(dir || "").trim()
+  if (!s) return ""
+  return s.split(/[\\/]/).filter(Boolean).pop() || s
+}
+
+// Home (or root) is where opencode was launched, not a project: a session
+// there must not become an instance named after the user. Sub-folders of
+// home are real projects and are kept.
+function isRootOrHome(dir) {
+  const s = String(dir || "").trim().replace(/[\\/]+$/, "")
+  if (!s) return true
+  if (s === "/" || /^[A-Za-z]:$/.test(s)) return true
+  const home = String(process.env.HOME || process.env.USERPROFILE || "")
+    .trim().replace(/[\\/]+$/, "")
+  if (!home) return false
+  if (process.platform === "win32") return s.toLowerCase() === home.toLowerCase()
+  return s === home
+}
+
+// Cartella di lavoro di una sessione dal payload evento (forme v1/v2).
+function sessionDirectoryOf(p) {
+  if (!p) return ""
+  if (typeof p.directory === "string" && p.directory) return p.directory
+  if (p.info && typeof p.info.directory === "string" && p.info.directory) return p.info.directory
+  if (p.session && typeof p.session.directory === "string" && p.session.directory) return p.session.directory
+  if (p.info && typeof p.info.path === "string" && p.info.path) return p.info.path
+  return ""
+}
+
+// Imposta cartella progetto della sessione quando l'evento la fornisce.
+function setSessionDirectory(sid, dir) {
+  if (!dir || isRootOrHome(dir)) return
+  const e = entryOf(sid)
+  e.cwd = dir
+  e.project = baseName(dir) || e.project
+  const meta = metaOf(sid)
+  meta.cwd = dir
+  meta.project = e.project
+  stateDirty = true
 }
 
 function setState(sid, state, reason) {
@@ -800,9 +880,9 @@ function setState(sid, state, reason) {
   // una richiesta aperta verso l'utente ha precedenza: finche' non viene
   // soddisfatta (permission.replied, question completata, nuovo messaggio),
   // nessun segnale di "lavoro" puo' spegnere il giallo
-  if (state !== "quota" && entry.pending) return
-  // rosso "crediti esauriti": resta acceso finche' non inizia un nuovo turno
-  if (state !== "quota" && entry.quota) return
+  if (state !== "attention" && state !== "quota" && entry.pending) return
+  // rosso "crediti esauriti": niente puo' spegnerlo durante il tempo di attesa
+  if (state !== "quota" && entry.quotaUntil > Date.now()) return
   entry.state = state
   entry.reason = text
   if (state === "idle") entry.activity = ""
@@ -897,18 +977,20 @@ function quotaReason(p) {
   return REASON_QUOTA
 }
 
-// crediti esauriti: rosso, resta acceso anche a fine turno
+// crediti esauriti: rosso, bloccato per QUOTA_HOLD_MS anche se arrivano
+// eventi di ripresa (retry, step.started) subito dopo l'errore.
+const QUOTA_HOLD_MS = 30000
 function setQuota(sid) {
   const entry = entryOf(sid)
-  entry.quota = REASON_QUOTA
+  entry.quotaUntil = Date.now() + QUOTA_HOLD_MS
   closeTimer(sid)
   setState(sid, "quota", REASON_QUOTA)
 }
 
-// si azzera quando l'utente manda un nuovo messaggio / inizia un nuovo turno
+// nuovo messaggio utente: si puo' tornare al lavoro
 function clearQuota(sid) {
   const e = sessions.get(sid)
-  if (e && e.quota) e.quota = ""
+  if (e) e.quotaUntil = 0
 }
 
 // fine turno: nero, a meno che ci sia una richiesta ancora aperta.
@@ -929,7 +1011,7 @@ function watchdog() {
   if (Date.now() - lastEventAt < STALE_MS) return
   let changed = false
   for (const [sid, entry] of sessions) {
-    if (entry.pending || entry.quota) continue
+    if (entry.pending || entry.quotaUntil > Date.now()) continue
     if (entry.state === "attention" || entry.state === "working") {
       closeTimer(sid)
       entry.state = "idle"
@@ -1024,9 +1106,19 @@ export const OpencodeTrayPlugin = async () => {
           await diag("EVT " + event.type)
         }
         switch (event.type) {
-          case "session.created":
-            setState(sessionOf(p), "idle", "")
+          case "session.created": {
+            const sid = sessionOf(p)
+            setSessionDirectory(sid, sessionDirectoryOf(p))
+            setState(sid, "idle", "")
             break
+          }
+
+          case "session.moved":
+          case "session.updated": {
+            const sid = sessionOf(p)
+            setSessionDirectory(sid, sessionDirectoryOf(p))
+            break
+          }
 
           case "session.deleted":
             closeTimer(sessionOf(p))
@@ -1042,8 +1134,8 @@ export const OpencodeTrayPlugin = async () => {
           case "session.inbox.enqueued":
           case "session.inbox.delivered":
             clearPending(sessionOf(p))
-            // nuovo turno: se era rosso per crediti, si torna al lavoro
-            clearQuota(sessionOf(p))
+            // NON azzerare qui il rosso: eventi di ripresa arrivano subito
+            // dopo l'errore e lo farebbero sparire in pochi millisecondi
             setState(sessionOf(p), "working", "")
             break
 
@@ -1127,9 +1219,7 @@ export const OpencodeTrayPlugin = async () => {
               msgModel.set(info.id, {
                 providerID: info.providerID || "",
                 modelID: info.modelID || "",
-                sessionID: sid,
                 cwd: cwd,
-                project: cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() : project(),
                 providerCost: typeof info.cost === "number" ? info.cost : 0,
               })
               const entry = entryOf(sid)
@@ -1147,6 +1237,7 @@ export const OpencodeTrayPlugin = async () => {
             }
             if (info.role === "user") {
               clearPending(sessionOf(info))
+              // solo un messaggio utente puo' interrompere il rosso
               clearQuota(sessionOf(info))
               setState(sessionOf(info), "working", "")
             } else if (info.error) {
@@ -1167,6 +1258,10 @@ export const OpencodeTrayPlugin = async () => {
                 const tk = part.tokens || {}
                 const cache = tk.cache || {}
                 const model = modelOf(part.messageID || "", sid)
+                // rete di sicurezza: se la sessione non sa ancora la cartella,
+                // prendila dal messaggio assistant
+                const msgInfo = msgModel.get(part.messageID || "")
+                if (msgInfo && msgInfo.cwd) setSessionDirectory(sid, msgInfo.cwd)
                 // solo token opencode: openrouter e gli altri provider restano fuori
                 if (model && isOpencodeProvider(model.providerID)) {
                   addStep(sid, model, tk, cache, typeof part.cost === "number" ? part.cost : 0)
