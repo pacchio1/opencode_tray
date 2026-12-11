@@ -174,13 +174,6 @@ namespace OpencodeTray
         // baseline fixed by "Reset cost count": menu shows received - base
         public Dictionary<string, ModelStat> Base = new Dictionary<string, ModelStat>();
 
-        public ModelStat TotalOf(string key)
-        {
-            ModelStat t;
-            if (!Totals.TryGetValue(key, out t)) return null;
-            return t;
-        }
-
         public void Accumulate(string key, ModelStat delta)
         {
             ModelStat t;
@@ -206,17 +199,23 @@ namespace OpencodeTray
             t.Add(delta);
         }
 
-        // Costo mostrato = accumulato - baseline (mai negativo).
+        // Costo netto di un modello: accumulato - baseline (mai negativo).
+        // Regola unica usata da menu, report e totali (prima era duplicata).
+        public double NetCost(string key)
+        {
+            ModelStat t;
+            if (!Totals.TryGetValue(key, out t)) return 0.0;
+            ModelStat b;
+            double baseCost = Base.TryGetValue(key, out b) ? ModelStat.EffectiveCost(b) : 0.0;
+            double v = ModelStat.EffectiveCost(t) - baseCost;
+            return v > 0 ? v : 0.0;
+        }
+
+        // Costo mostrato = somma dei costi netti (mai negativo).
         public double DisplayCost()
         {
             double sum = 0.0;
-            foreach (KeyValuePair<string, ModelStat> kv in Totals)
-            {
-                ModelStat b;
-                double baseCost = Base.TryGetValue(kv.Key, out b) ? ModelStat.EffectiveCost(b) : 0.0;
-                double v = ModelStat.EffectiveCost(kv.Value) - baseCost;
-                if (v > 0) sum += v;
-            }
+            foreach (string key in Totals.Keys) sum += NetCost(key);
             return sum;
         }
 
@@ -374,6 +373,50 @@ namespace OpencodeTray
             return fallback;
         }
 
+    }
+
+    // Scrittura su file robusta (P0): il file dei totali viene scritto da piu'
+    // thread (server HTTP) e da piu' processi (istanza vecchia/nuova, antivirus).
+    // File.WriteAllText concorrente falliva con "file in uso da un altro processo"
+    // e il salvataggio andava perso. Qui: scrittura serializzata, su file
+    // temporaneo e sostituzione atomica, con retry quando il file e' occupato.
+    internal static class SafeFile
+    {
+        private static readonly object WriteLock = new object();
+        private const int MaxAttempts = 40;
+        private const int RetryDelayMs = 50;
+
+        public static void WriteAllText(string path, string content)
+        {
+            lock (WriteLock)
+            {
+                string tmp = path + "." + Process.GetCurrentProcess().Id + ".tmp";
+                File.WriteAllText(tmp, content, new UTF8Encoding(false));
+                for (int attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        if (File.Exists(path)) File.Replace(tmp, path, null);
+                        else File.Move(tmp, path);
+                        return;
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        // l'altro processo l'ha appena rimosso: prova a crearlo
+                        continue;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!(ex is IOException || ex is UnauthorizedAccessException) || attempt >= MaxAttempts)
+                        {
+                            try { File.Delete(tmp); } catch { }
+                            throw;
+                        }
+                        Thread.Sleep(RetryDelayMs);
+                    }
+                }
+            }
+        }
     }
 
     // Logo: una "O" (anello) con dentro un carattere strano che ricorda un quadrato.
@@ -542,6 +585,9 @@ namespace OpencodeTray
     // Server TCP minimale su 127.0.0.1 (niente HttpListener -> nessun URL ACL, nessun admin).
     internal sealed class StateServer : IDisposable
     {
+        // Stesso limite del listener Python (MAX_BODY): una richiesta più grande
+        // è rifiutata invece di far esplodere la lettura nel buffer.
+        internal const int MaxBodyBytes = 8 * 1024 * 1024;
         private TcpListener _listener;
         private Thread _thread;
         private volatile bool _running;
@@ -608,18 +654,29 @@ namespace OpencodeTray
                     string body = string.Empty;
                     if (sep >= 0)
                     {
-                        int cl = 0;
+                        long cl = 0;
                         string contentLength = FindHeader(head, "content-length");
                         if (contentLength != null)
-                            int.TryParse(contentLength, NumberStyles.Integer, CultureInfo.InvariantCulture, out cl);
+                            long.TryParse(contentLength, NumberStyles.Integer, CultureInfo.InvariantCulture, out cl);
+                        if (cl < 0 || cl > MaxBodyBytes)
+                        {
+                            Respond(ns, 413, "Payload Too Large", "richiesta troppo grande");
+                            return;
+                        }
                         while (len - (sep + 4) < cl)
                         {
-                            int need = cl - (len - (sep + 4));
+                            int need = (int)(cl - (len - (sep + 4)));
+                            // il corpo non deve mai superare il buffer di lettura
+                            if (need > buffer.Length - len)
+                            {
+                                Respond(ns, 413, "Payload Too Large", "richiesta troppo grande");
+                                return;
+                            }
                             int m = ns.Read(buffer, len, need);
                             if (m <= 0) break;
                             len += m;
                         }
-                        int bodyLen = Math.Max(0, Math.Min(cl, len - (sep + 4)));
+                        int bodyLen = Math.Max(0, Math.Min((int)cl, len - (sep + 4)));
                         body = Encoding.UTF8.GetString(buffer, sep + 4, bodyLen);
                         head = head.Substring(0, sep + 4);
                     }
@@ -632,7 +689,12 @@ namespace OpencodeTray
             }
             catch (Exception ex)
             {
-                TrayApp.LogError("server HTTP (HandleClient)", ex);
+                // connessione interrotta dal client (timeout del plugin, chiusura):
+                // non è un errore, basta una riga senza stack
+                if (ex is IOException || ex is System.Net.Sockets.SocketException)
+                    TrayApp.Log("connessione interrotta dal client: " + ex.Message);
+                else
+                    TrayApp.LogError("server HTTP (HandleClient)", ex);
             }
             finally
             {
@@ -663,9 +725,14 @@ namespace OpencodeTray
 
         private static void Respond(NetworkStream ns, string text)
         {
+            Respond(ns, 200, "OK", text);
+        }
+
+        private static void Respond(NetworkStream ns, int code, string status, string text)
+        {
             byte[] body = Encoding.UTF8.GetBytes(text);
             StringBuilder sb = new StringBuilder();
-            sb.Append("HTTP/1.1 200 OK\r\n");
+            sb.Append("HTTP/1.1 ").Append(code).Append(' ').Append(status).Append("\r\n");
             sb.Append("Content-Type: text/plain; charset=utf-8\r\n");
             sb.Append("Content-Length: ").Append(body.Length).Append("\r\n");
             sb.Append("Connection: close\r\n\r\n");
@@ -1063,7 +1130,7 @@ namespace OpencodeTray
                         }
                     }
                 }
-                File.WriteAllText(BaseFile, sb.ToString(), new UTF8Encoding(false));
+                SafeFile.WriteAllText(BaseFile, sb.ToString());
             }
             catch (Exception ex) { TrayApp.LogError("SaveBases", ex); }
         }
@@ -1156,7 +1223,7 @@ namespace OpencodeTray
                         foreach (KeyValuePair<string, ModelStat> m in kv.Value)
                             sb.Append(StatLine("T", kv.Key, m.Value));
                 }
-                File.WriteAllText(TotalsFile, sb.ToString(), new UTF8Encoding(false));
+                SafeFile.WriteAllText(TotalsFile, sb.ToString());
             }
             catch (Exception ex) { TrayApp.LogError("SaveCostTotals", ex); }
         }
@@ -1327,12 +1394,7 @@ namespace OpencodeTray
 
         private double instCostFor(Instance inst, string key)
         {
-            ModelStat m = inst.TotalOf(key);
-            if (m == null) return 0.0;
-            ModelStat b;
-            double baseCost = inst.Base.TryGetValue(key, out b) ? ModelStat.EffectiveCost(b) : 0.0;
-            double v = ModelStat.EffectiveCost(m) - baseCost;
-            return v > 0 ? v : 0.0;
+            return inst.NetCost(key);
         }
 
         private static void Line(StringBuilder sb, string text)
@@ -1390,7 +1452,7 @@ namespace OpencodeTray
             return "inattivo";
         }
 
-        private static void Log(string message)
+        internal static void Log(string message)
         {
             try
             {
@@ -1412,6 +1474,7 @@ namespace OpencodeTray
         private static readonly object ErrorLock = new object();
         private static string _lastErrorKey;
         private static int _errorRepeat;
+        private static int _lastRepeatLogTick;
 
         internal static void LogError(string scope, Exception ex)
         {
@@ -1422,13 +1485,26 @@ namespace OpencodeTray
                          ex.GetType().Name + ": " + ex.Message + " | " + stack;
             lock (ErrorLock)
             {
-                if (key == _lastErrorKey) { _errorRepeat++; return; }
+                if (key == _lastErrorKey)
+                {
+                    _errorRepeat++;
+                    // riepilogo periodico: la deduplica non deve nascondere per sempre
+                    // un errore che continua (es. file occupato per ore)
+                    int now = Environment.TickCount;
+                    if (_errorRepeat % 100 == 0 || now - _lastRepeatLogTick > 60000)
+                    {
+                        _lastRepeatLogTick = now;
+                        Log("ERRORE (stesso errore ripetuto " + _errorRepeat + " volte): " + scope);
+                    }
+                    return;
+                }
                 if (_errorRepeat > 0)
                 {
                     Log("ERRORE (stesso errore ripetuto " + _errorRepeat + " volte)");
                     _errorRepeat = 0;
                 }
                 _lastErrorKey = key;
+                _lastRepeatLogTick = Environment.TickCount;
                 Log(msg);
             }
         }

@@ -107,6 +107,12 @@ try {
     PostState "working" $cwd "ses_smoke" $modelRecord
     Check "nessun errore durante l'invio" (-not (LogContains "ERRORE" $errMark))
 
+    # P1: richiesta con Content-Length enorme -> 413, nessuna eccezione
+    $bigMark = LogLineCount
+    $out = (node (Join-Path $PSScriptRoot "tools\oversized-request.mjs") $Port | Out-String)
+    Check "richiesta oversize rifiutata con 413" ($out -match "STATUS: 413") $out.Trim()
+    Check "richiesta oversize senza errore nel log" (-not (LogContains "ERRORE" $bigMark))
+
     # 5: persistenza al riavvio
     StopTray
     StartTray

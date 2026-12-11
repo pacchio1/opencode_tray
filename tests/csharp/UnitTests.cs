@@ -11,7 +11,6 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-
 namespace OpencodeTray.Tests
 {
     internal static class Program
@@ -44,6 +43,8 @@ namespace OpencodeTray.Tests
             ParsingTests();
             PathTests();
             FormatTests();
+            SafeFileTests();
+            IconTests();
             Console.WriteLine((_fail == 0 ? "OK" : "FALLITI") + ": " + _pass + " passati, " + _fail + " falliti");
             return _fail == 0 ? 0 : 1;
         }
@@ -81,6 +82,12 @@ namespace OpencodeTray.Tests
             // Un valore assoluto (reset del plugin) SOSTITUISCE il totale.
             inst.Accumulate("opencode/m1", new ModelStat { Provider = "opencode", Model = "m1", Input = 7, Cost = 0.05, Absolute = true });
             Check("instance: valore assoluto sostituisce", inst.Totals["opencode/m1"].Input == 7 && Math.Abs(inst.DisplayCost()) < 1e-9);
+
+            // P2: NetCost e' la regola unica usata da DisplayCost (menu) e dal
+            // report: il costo netto non e' mai negativo, anche con baseline > totale.
+            inst.Base["opencode/m1"] = new ModelStat { Provider = "opencode", Model = "m1", Cost = 999 };
+            Check("instance: NetCost mai negativo", inst.NetCost("opencode/m1") == 0.0 && inst.DisplayCost() == 0.0);
+            Check("instance: NetCost di un modello assente", inst.NetCost("assente/x") == 0.0);
         }
 
         // ParseSessions / ParseModels: il formato del protocollo plugin -> tray.
@@ -111,8 +118,7 @@ namespace OpencodeTray.Tests
         }
 
         // Formattazione identica a quella testata lato JS (core.test.mjs).
-        private static void FormatTests()
-        {
+        private static void FormatTests()        {
             Eq("format: pct <1%", "<1%", Private(typeof(TrayApp), "Pct", 1L, 1000L));
             Eq("format: pct 0%", "0%", Private(typeof(TrayApp), "Pct", 0L, 1000L));
             Eq("format: pct arrotondato", "50%", Private(typeof(TrayApp), "Pct", 1L, 2L));
@@ -121,6 +127,82 @@ namespace OpencodeTray.Tests
             Eq("format: money piccolo", "0.0030 $", Private(typeof(TrayApp), "Money", 0.003));
             Eq("format: money zero", "0.00 $", Private(typeof(TrayApp), "Money", 0.0));
             Eq("format: token", "1,200", Private(typeof(TrayApp), "Tok", 1200L));
+        }
+
+        // SafeFile (P0): scrittura serializzata e con retry quando il file e'
+        // tenuto aperto da qualcun altro (antivirus, altra istanza, thread).
+        private static void SafeFileTests()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "opencode-tray-tests");
+            System.IO.Directory.CreateDirectory(dir);
+            string path = System.IO.Path.Combine(dir, "safe-" + Guid.NewGuid().ToString("N") + ".txt");
+
+            // 1. scrittori concorrenti: nessuna eccezione e contenuto integro
+            Exception failure = null;
+            System.Threading.Thread[] threads = new System.Threading.Thread[8];
+            for (int t = 0; t < threads.Length; t++)
+            {
+                int id = t;
+                threads[t] = new System.Threading.Thread(delegate()
+                {
+                    try
+                    {
+                        for (int i = 0; i < 25; i++)
+                            SafeFile.WriteAllText(path, "scrittore " + id + " giro " + i + "\n");
+                    }
+                    catch (Exception ex) { failure = ex; }
+                });
+                threads[t].Start();
+            }
+            foreach (System.Threading.Thread th in threads) th.Join();
+            Check("safefile: scritture concorrenti senza errori", failure == null, failure == null ? "" : failure.GetType().Name + " " + failure.Message);
+            string final = System.IO.File.ReadAllText(path);
+            Check("safefile: contenuto integro (un solo scrittore)", final.StartsWith("scrittore ") && final.EndsWith("\n") && final.Split('\n').Length == 2, final.Trim());
+            Check("safefile: nessun file temporaneo residuo", System.IO.Directory.GetFiles(dir, "*.tmp").Length == 0);
+
+            // 2. lock transitorio di un altro handle: il retry scrive comunque
+            string locked = System.IO.Path.Combine(dir, "locked-" + Guid.NewGuid().ToString("N") + ".txt");
+            System.IO.File.WriteAllText(locked, "vecchio");
+            System.IO.FileStream hold = System.IO.File.Open(locked, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None);
+            System.Threading.Thread releaser = new System.Threading.Thread(delegate()
+            {
+                System.Threading.Thread.Sleep(300);
+                hold.Close();
+            });
+            releaser.Start();
+            bool ok = false;
+            string err = "";
+            try { SafeFile.WriteAllText(locked, "nuovo"); ok = true; }
+            catch (Exception ex) { err = ex.GetType().Name; }
+            releaser.Join();
+            Check("safefile: retry su lock transitorio", ok, err);
+            Eq("safefile: contenuto dopo il retry", "nuovo", System.IO.File.ReadAllText(locked));
+        }
+
+        // Icone: ogni stato ha un colore distinto e il disegno lo usa davvero.
+        private static void IconTests()
+        {
+            var colors = new Dictionary<string, System.Drawing.Color>
+            {
+                { "idle", LogoFactory.IdleColor },
+                { "working", LogoFactory.WorkingColor },
+                { "attention", LogoFactory.AttentionColor },
+                { "quota", LogoFactory.QuotaColor },
+            };
+            var seen = new HashSet<int>();
+            foreach (KeyValuePair<string, System.Drawing.Color> kv in colors)
+            {
+                using (System.Drawing.Bitmap bmp = LogoFactory.Render(kv.Value, 32))
+                {
+                    bool found = false;
+                    for (int y = 0; y < bmp.Height && !found; y++)
+                        for (int x = 0; x < bmp.Width && !found; x++)
+                            if (bmp.GetPixel(x, y).ToArgb() == kv.Value.ToArgb()) found = true;
+                    Check("icona " + kv.Key + " disegnata col suo colore", found);
+                }
+                seen.Add(kv.Value.ToArgb());
+            }
+            Eq("icona: 4 colori di stato distinti", 4, seen.Count);
         }
     }
 }
