@@ -1,0 +1,5 @@
+# Artefatti di build/test (generati, non versionati)
+tests/csharp/bin/
+__pycache__/
+*.pyc
+*.tmp
