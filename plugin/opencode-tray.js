@@ -134,7 +134,9 @@ async function loadPrices(force) {
         if (models[mid] && models[mid].cost) table[pid + "\u0000" + mid] = models[mid].cost
       }
     }
-  } catch {}
+  } catch (e) {
+    await diagErr("listino models.json", e)
+  }
   priceTable = table
   priceTableStamp = stamp
   return priceTable
@@ -155,7 +157,9 @@ async function reloadPricesIfChanged() {
     if (stamp < 0 || stamp === priceTableStamp) return
     await loadPrices(true)
     await diag("listino ricaricato: " + Object.keys(priceTable || {}).length + " modelli")
-  } catch {}
+  } catch (e) {
+    await diagErr("ricarica listino", e)
+  }
 }
 
 // Modelli senza listino proprio (gratis): la stima usa il prezzo di un altro
@@ -648,7 +652,7 @@ async function loadState() {
         (repriced > 0 ? ", " + repriced + " rivalutati" : "")
     )
   } catch (e) {
-    await diag("stato non ripristinato: " + (e && e.message ? e.message : e))
+    await diagErr("stato non ripristinato", e)
   }
 }
 
@@ -717,7 +721,7 @@ async function saveState() {
     stateDirty = false
     lastSaveAt = now
   } catch (e) {
-    await diag("salvataggio stato fallito: " + (e && e.message ? e.message : e))
+    await diagErr("salvataggio stato", e)
   }
 }
 
@@ -736,7 +740,17 @@ async function diag(line) {
         new Date().toISOString() + "  pid" + INSTANCE + "  " + line + "\n"
       )
     }
-  } catch {}
+  } catch (e) {
+    // il logger non può scrivere: almeno qualcosa resta visibile in console
+    try { console.error("[opencode-tray] log non disponibile: " + line) } catch {}
+  }
+}
+
+// Diagnostica di un'eccezione: messaggio + stack trace completo, compressi su
+// una riga (il log è line-based). Timestamp e pid li aggiunge diag().
+async function diagErr(scope, e) {
+  const stack = e && e.stack ? e.stack : String(e)
+  await diag("ERRORE " + scope + ": " + String(stack).replace(/\s*\n\s*/g, " | "))
 }
 
 // ----------------------------------------------------------------- trasporto
@@ -747,6 +761,7 @@ function flush() {
   inFlight = true
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  const started = Date.now()
   fetch(ENDPOINT, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -765,12 +780,26 @@ function flush() {
     }),
     signal: ctrl.signal,
   })
+    .then(
+      (res) =>
+        notePost(res && res.ok ? "ok" : "http " + (res && res.status), Date.now() - started),
+      (e) => notePost("fallito (" + ((e && e.name) || e) + ")", Date.now() - started)
+    )
     .catch(() => {})
     .then(() => {
       clearTimeout(timer)
       inFlight = false
       flush()
     })
+}
+
+// Esito del POST al tray: UNA riga solo quando l'esito CAMBIA. Con la tray
+// chiusa il POST fallisce ogni 4 s e loggherebbe inutilmente ogni volta.
+let lastPostOutcome = null
+function notePost(outcome, ms) {
+  if (outcome === lastPostOutcome) return
+  lastPostOutcome = outcome
+  diag("POST " + ENDPOINT + " -> " + outcome + " (" + ms + " ms)")
 }
 
 function post(payload) {
@@ -968,7 +997,7 @@ function clearPending(sid) {
 // riconosce l'errore "crediti finiti / free usage limit reached" in un evento
 function quotaReason(p) {
   let text = ""
-  try { text = JSON.stringify(p) } catch { return "" }
+  try { text = JSON.stringify(p) } catch (e) { diagErr("payload non serializzabile", e); return "" }
   if (!QUOTA_RE.test(text)) return ""
   if (!quotaDiagDone) {
     quotaDiagDone = true
@@ -1068,30 +1097,44 @@ export const OpencodeTrayPlugin = async () => {
         new Date().toISOString() + "  plugin v" + PLUGIN_V + " caricato (pid " + INSTANCE + ") - listino " + Object.keys(priceTable || {}).length + " modelli\n"
       )
     }
-  } catch {}
+  } catch (e) {
+    // non usare diag(): stessa cartella, potrebbe fallire anche quella
+    try { console.error("[opencode-tray] plugin-versions.log: " + e) } catch {}
+  }
 
   const heartbeat = setInterval(() => {
     try {
       watchdog()
-    } catch {}
+    } catch (e) {
+      diagErr("watchdog", e)
+    }
     try {
-      reloadPricesIfChanged()
-    } catch {}
+      reloadPricesIfChanged().catch((e) => diagErr("ricarica listino", e))
+    } catch (e) {
+      diagErr("ricarica listino", e)
+    }
     try {
       pruneSeenSteps()
-    } catch {}
+    } catch (e) {
+      diagErr("pruneSeenSteps", e)
+    }
     try {
       const c = totalCost()
       if (c !== lastDiagTotal) {
         lastDiagTotal = c
         diag("HB costo=" + c + " step=" + seenSteps.size + " sessioni=" + sessions.size)
       }
-    } catch {}
+    } catch (e) {
+      diagErr("diagnostica heartbeat", e)
+    }
     // lo stato viene salvato su file ogni 20 secondi: cosi' il totale non
     // riparte da zero quando opencode viene riavviato
     try {
-      if (stateDirty || Date.now() - lastSaveAt > SAVE_EVERY_MS * 3) saveState()
-    } catch {}
+      if (stateDirty || Date.now() - lastSaveAt > SAVE_EVERY_MS * 3)
+        saveState().catch((e) => diagErr("salvataggio stato", e))
+    } catch (e) {
+      diagErr("salvataggio stato", e)
+    }
     post(sent)
   }, HEARTBEAT_MS)
   if (heartbeat && typeof heartbeat.unref === "function") heartbeat.unref()
@@ -1328,7 +1371,9 @@ export const OpencodeTrayPlugin = async () => {
             setState(sessionOf(p), "working", "")
             break
         }
-      } catch {}
+      } catch (e) {
+        await diagErr("evento " + (event && event.type), e)
+      }
     },
 
     "tool.execute.before": async (input) => {
@@ -1345,7 +1390,9 @@ export const OpencodeTrayPlugin = async () => {
           setActivity(sid, (input && input.tool) || "tool")
           setState(sid, "working", "")
         }
-      } catch {}
+      } catch (e) {
+        await diagErr("hook tool.execute.before", e)
+      }
     },
 
     "tool.execute.after": async (input) => {
@@ -1356,14 +1403,18 @@ export const OpencodeTrayPlugin = async () => {
         // il tool e' finito: il tempo successivo e' di nuovo del modello
         setActivity(sid, "modello")
         setState(sid, "working", "")
-      } catch {}
+      } catch (e) {
+        await diagErr("hook tool.execute.after", e)
+      }
     },
 
     "permission.ask": async (input) => {
       try {
         lastEventAt = Date.now()
         setPending(sessionOf(input), REASON_PERMISSION)
-      } catch {}
+      } catch (e) {
+        await diagErr("hook permission.ask", e)
+      }
     },
   }
   Object.defineProperty(handlers, "dispose", { value: () => clearInterval(heartbeat) })
