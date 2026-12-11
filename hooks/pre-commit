@@ -31,11 +31,8 @@ fi
 echo "[pre-commit] test Node..."
 node --test "tests/**/*.test.mjs"
 
-echo "[pre-commit] test C#..."
-if command -v powershell >/dev/null 2>&1; then
-    powershell -NoProfile -ExecutionPolicy Bypass -File tests/csharp/run-tests.ps1
-else
-    echo "[pre-commit] powershell assente: test C# saltati"
-fi
+# I test C# NON sono nel hook: su macchine con Cynet l'invocazione di csc.exe da
+# PowerShell viene segnalata come "Malicious Script Command" (Alert Only).
+# Eseguirli a mano con esclusioni attive: tests/csharp/run-tests.ps1
 
 echo "[pre-commit] OK"

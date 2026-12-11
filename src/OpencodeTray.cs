@@ -1042,7 +1042,11 @@ namespace OpencodeTray
             string name = string.IsNullOrEmpty(i.Name) ? "?" : i.Name;
             string state = StateLabelShort(i.State);
             string detail = "";
-            if (!string.IsNullOrEmpty(i.Activity)) detail = " (" + i.Activity + ")";
+            // per attesa/crediti esauriti il MOTIVO e' l'informazione utile
+            // (chi fa la domanda / cosa manca), non l'attivita' in corso
+            if ((i.State == TrayState.Attention || i.State == TrayState.Quota) && !string.IsNullOrEmpty(i.Reason))
+                detail = " (" + i.Reason + ")";
+            else if (!string.IsNullOrEmpty(i.Activity)) detail = " (" + i.Activity + ")";
             else if (!string.IsNullOrEmpty(i.Reason)) detail = " (" + i.Reason + ")";
             int n = 0;
             foreach (SessionStat s in i.Sessions.Values) if (s.Live) n++;

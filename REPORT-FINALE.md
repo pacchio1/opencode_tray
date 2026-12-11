@@ -35,6 +35,9 @@
 | Icona colorata per stato | ✅ | test C#: i 4 stati hanno colori distinti e il disegno li usa (idle nero, working verde, attention giallo, quota rosso) |
 | La home non è un progetto | ✅ | smoke tray + test C# + test JS |
 | Totali sopravvivono al riavvio | ✅ | smoke tray (stop/start della tray) |
+| Costo mostrato = somma dei totali | ✅ | menu reale `opencode: ca. 6.44 $` vs `cost-totals.txt` = 6.438633 $ |
+| Stato **idle** end-to-end | ✅ | `--test-idle` sulla tray reale → `stato -> Idle` in `tray.log` |
+| Finestra Cost info | ✅ (codice) / ⚠️ (finestra) | report generato e testato (`CostReportTests`); la finestra non è catturabile in questa sessione non interattiva |
 
 ### Secondo ciclo (segnalazione utente: "status non verde, istanze sbagliate")
 

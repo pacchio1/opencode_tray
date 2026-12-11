@@ -7,7 +7,10 @@
 # 3. smoke test end-to-end sulla tray Windows in esecuzione
 #
 # -SkipTray: salta il punto 3 (es. macchina senza tray installata).
-param([switch] $SkipTray)
+# -WithCsharp: esegue anche i test C#. NON eseguirlo su macchine con Cynet:
+#   l'invocazione di csc.exe da PowerShell viene segnalata come
+#   "Malicious Script Command" (Alert Only). Di default e' saltato.
+param([switch] $SkipTray, [switch] $WithCsharp)
 $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
 $failed = @()
@@ -18,9 +21,13 @@ try { node --test "tests/**/*.test.mjs" }
 finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { $failed += "node" }
 
-Write-Host "== 2/3 test C# ==" -ForegroundColor Cyan
-powershell -ExecutionPolicy Bypass -File (Join-Path $Root "tests\csharp\run-tests.ps1")
-if ($LASTEXITCODE -ne 0) { $failed += "csharp" }
+Write-Host "== 2/4 test C# ==" -ForegroundColor Cyan
+if ($WithCsharp) {
+    powershell -ExecutionPolicy Bypass -File (Join-Path $Root "tests\csharp\run-tests.ps1")
+    if ($LASTEXITCODE -ne 0) { $failed += "csharp" }
+} else {
+    Write-Host "  saltati (antivirus Cynet: usa -WithCsharp con esclusioni attive)"
+}
 
 if (-not $SkipTray) {
     Write-Host "== 3/4 smoke tray ==" -ForegroundColor Cyan

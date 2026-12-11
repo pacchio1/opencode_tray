@@ -8,10 +8,12 @@
 #
 # -Expect <idle|working|attention|quota>: fallisce se quel colore non compare
 # nell'area di notifica (a destra). Senza -Expect è solo un'evidenza visiva.
+# -WindowTitle "titolo": cattura quella finestra invece della striscia tray.
 param(
     [string] $Out,
     [ValidateSet("", "idle", "working", "attention", "quota")] [string] $Expect = "",
-    [int] $Height = 60
+    [int] $Height = 60,
+    [string] $WindowTitle = ""
 )
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -33,8 +35,34 @@ if (-not $Out) {
 $h = [Math]::Min($Height, $bounds.Height)
 $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $h)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
-# Windows: la tray è nella parte inferiore dello schermo
-$g.CopyFromScreen($bounds.X, $bounds.Y + $bounds.Height - $h, 0, 0, $bmp.Size)
+if ($WindowTitle) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class TrayWin32 {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+    $handle = [TrayWin32]::FindWindow($null, $WindowTitle)
+    if ($handle -eq [IntPtr]::Zero) { Write-Host "finestra non trovata: $WindowTitle" -ForegroundColor Red; exit 1 }
+    $rect = New-Object TrayWin32+RECT
+    [void][TrayWin32]::GetWindowRect($handle, [ref]$rect)
+    $w = $rect.Right - $rect.Left
+    $hh = $rect.Bottom - $rect.Top
+    $bmp.Dispose()
+    $bmp = New-Object System.Drawing.Bitmap($w, $hh)
+    $g.Dispose()
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bmp.Size)
+} else {
+    # Windows: la tray è nella parte inferiore dello schermo
+    $g.CopyFromScreen($bounds.X, $bounds.Y + $bounds.Height - $h, 0, 0, $bmp.Size)
+}
 $g.Dispose()
 $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
 
@@ -46,7 +74,8 @@ foreach ($name in $colors.Keys) {
     $c = $colors[$name]
     $hits = 0
     for ($y = 0; $y -lt $bmp.Height; $y++) {
-        for ($x = $fromX; $x -lt $bmp.Width; $x++) {
+        for ($x = 0; $x -lt $bmp.Width; $x++) {
+            if (-not $WindowTitle -and $x -lt $fromX) { continue }
             $p = $bmp.GetPixel($x, $y)
             if ([Math]::Abs($p.R - $c[0]) -le $tol -and [Math]::Abs($p.G - $c[1]) -le $tol -and [Math]::Abs($p.B - $c[2]) -le $tol) { $hits++ }
         }

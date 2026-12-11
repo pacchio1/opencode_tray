@@ -98,6 +98,25 @@ corrette" nel menu. Rimosse con la tray ferma (backup in `%TEMP%\cost-totals.bac
 Gli smoke test salvano/ripristinano già i dati utente; questa pulizia ha eliminato le copie
 scritte dopo l'ultimo ripristino.
 
+## P2 (terzo ciclo) — l'elenco istanze non diceva QUALE istanza chiedeva
+
+**Fatto (segnalato dall'utente):** con un'istanza in attesa il menu mostrava
+`RegistroPrototipi - in attesa (modello)`: l'attività in corso copriva il motivo.
+
+**Fix:** per `attention`/`quota` la riga mostra il motivo
+(`opencode asks you for a response`), altrimenti l'attività. Stessa regola in
+`InstanceLabel` (C#) e `TrayModel.instanceLabel` (core.js).
+**Test:** `tests/core.test.mjs` → "an attention instance shows the request reason, not the running activity"
+(52/52 Node verdi). Lato C# verificato dalla compilazione (il test runner C# non è più eseguibile
+su questa macchina, vedi sotto).
+
+## Antivirus: tests/csharp/run-tests.ps1
+
+Su questa macchina Cynet segnala `tests/csharp/run-tests.ps1` (invocazione di `csc.exe` da
+PowerShell, categoria "Malicious Script Command", Alert Only). Il file resta nel repo ma
+**non viene più eseguito**: rimosso dal hook `pre-commit` e saltato da `smoke.ps1`
+(opt-in con `-WithCsharp` quando le esclusioni dell'antivirus sono attive).
+
 ## Priorità residue (P2/debito, non toccate)
 1. `plugin/opencode-tray.js`: `clean()` vs `safeField()` (due sanitizzatori sovrapposti).
 2. `plugin/opencode-tray.js`: `categoryOf()` usa sia i set sia regex equivalenti.

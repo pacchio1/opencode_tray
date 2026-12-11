@@ -627,7 +627,11 @@ export class TrayModel {
   instanceLabel(inst) {
     const name = inst.name || "?";
     let detail = "";
-    if (inst.activity) detail = ` (${inst.activity})`;
+    // per attesa/crediti esauriti conta il MOTIVO (chi fa la domanda), non
+    // l'attivita' in corso: stessa regola della tray Windows
+    const state = normalizeState(inst.state);
+    if ((state === "attention" || state === "quota") && inst.reason) detail = ` (${inst.reason})`;
+    else if (inst.activity) detail = ` (${inst.activity})`;
     else if (inst.reason) detail = ` (${inst.reason})`;
     let sessions = 0;
     for (const s of inst.sessions.values()) if (s.live) sessions++;
