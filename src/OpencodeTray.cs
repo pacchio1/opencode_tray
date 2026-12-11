@@ -291,7 +291,7 @@ namespace OpencodeTray
                 v = Json.Read(json, "heartbeatTimeoutSec");
                 if (v != null && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n >= 5) s.HeartbeatTimeoutSec = n;
             }
-            catch { }
+            catch (Exception ex) { TrayApp.LogError("Settings.Load", ex); }
             return s;
         }
 
@@ -311,7 +311,7 @@ namespace OpencodeTray
                 sb.Append("}\n");
                 File.WriteAllText(FilePath, sb.ToString(), new UTF8Encoding(false));
             }
-            catch { }
+            catch (Exception ex) { TrayApp.LogError("Settings.Save", ex); }
         }
     }
 
@@ -632,7 +632,7 @@ namespace OpencodeTray
             }
             catch (Exception ex)
             {
-                if (OnLog != null) OnLog("errore server: " + ex.GetType().Name + " " + ex.Message);
+                TrayApp.LogError("server HTTP (HandleClient)", ex);
             }
             finally
             {
@@ -656,6 +656,7 @@ namespace OpencodeTray
             }
             catch (Exception ex)
             {
+                TrayApp.LogError("server HTTP (Dispatch)", ex);
                 return "errore " + ex.GetType().Name;
             }
         }
@@ -1033,7 +1034,7 @@ namespace OpencodeTray
                     d2[m.Key] = m;
                 }
             }
-            catch { }
+            catch (Exception ex) { TrayApp.LogError("LoadBases", ex); }
         }
 
         private void SaveBases()
@@ -1064,7 +1065,7 @@ namespace OpencodeTray
                 }
                 File.WriteAllText(BaseFile, sb.ToString(), new UTF8Encoding(false));
             }
-            catch { }
+            catch (Exception ex) { TrayApp.LogError("SaveBases", ex); }
         }
 
         // ------------------------------------------------- totali su disco (sopravvivono al riavvio)
@@ -1133,7 +1134,7 @@ namespace OpencodeTray
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { TrayApp.LogError("LoadCostTotals", ex); }
         }
 
         private void SaveCostTotals()
@@ -1157,7 +1158,7 @@ namespace OpencodeTray
                 }
                 File.WriteAllText(TotalsFile, sb.ToString(), new UTF8Encoding(false));
             }
-            catch { }
+            catch (Exception ex) { TrayApp.LogError("SaveCostTotals", ex); }
         }
 
         // ------------------------------------------------------------ finestra stima costi
@@ -1189,7 +1190,7 @@ namespace OpencodeTray
                     copy.AutoSize = true;
                     copy.Click += delegate
                     {
-                        try { Clipboard.SetText(report); } catch { }
+                        try { Clipboard.SetText(report); } catch (Exception ex) { LogError("Clipboard.SetText", ex); }
                     };
                     buttons.Controls.Add(close);
                     buttons.Controls.Add(copy);
@@ -1213,6 +1214,7 @@ namespace OpencodeTray
             }
             catch (Exception ex)
             {
+                LogError("ShowCostInfo", ex);
                 MessageBox.Show("Impossibile aprire la stima costi: " + ex.Message,
                     "opencode - stima costi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -1402,6 +1404,35 @@ namespace OpencodeTray
             catch { }
         }
 
+        // ------------------------------------------------- errori (osservabilità)
+        // Log di un'eccezione con stack trace completo su tray.log.
+        // Le ripetizioni CONSECUTIVE dello stesso errore non riempiono il log:
+        // la prima occorrenza è per intero, poi il conteggio finché non cambia
+        // (serve per i punti che girano a ogni payload, es. SaveCostTotals).
+        private static readonly object ErrorLock = new object();
+        private static string _lastErrorKey;
+        private static int _errorRepeat;
+
+        internal static void LogError(string scope, Exception ex)
+        {
+            if (ex == null) return;
+            string stack = (ex.StackTrace ?? string.Empty).Replace("\r\n", " | ").Replace("\n", " | ");
+            string key = scope + "|" + ex.GetType().FullName + "|" + ex.Message;
+            string msg = "ERRORE pid" + Process.GetCurrentProcess().Id + " " + scope + ": " +
+                         ex.GetType().Name + ": " + ex.Message + " | " + stack;
+            lock (ErrorLock)
+            {
+                if (key == _lastErrorKey) { _errorRepeat++; return; }
+                if (_errorRepeat > 0)
+                {
+                    Log("ERRORE (stesso errore ripetuto " + _errorRepeat + " volte)");
+                    _errorRepeat = 0;
+                }
+                _lastErrorKey = key;
+                Log(msg);
+            }
+        }
+
         // ------------------------------------------------------------ parsing
         // Riga "provider|model|pricedAs|input|output|reasoning|cacheRead|cacheWrite|cost"
         private static Dictionary<string, ModelStat> ParseModels(string line)
@@ -1427,7 +1458,7 @@ namespace OpencodeTray
                     m.Cost = double.Parse(f[8], NumberStyles.Float, CultureInfo.InvariantCulture);
                     d[m.Key] = m;
                 }
-                catch { }
+                catch (Exception ex) { LogError("ParseModels", ex); }
             }
             return d;
         }
@@ -1463,7 +1494,7 @@ namespace OpencodeTray
                     u.Models = ParseModels(f.Length > 9 ? f[9] : string.Empty);
                     list.Add(u);
                 }
-                catch { }
+                catch (Exception ex) { LogError("ParseSessions", ex); }
             }
             return list;
         }
@@ -1721,7 +1752,7 @@ namespace OpencodeTray
                 _notify.Icon = ico;
                 _notify.Text = BuildTooltip();
             }
-            catch { }
+            catch (Exception ex) { LogError("UpdateIcon", ex); }
         }
 
         private string BuildTooltip()
@@ -1745,12 +1776,12 @@ namespace OpencodeTray
             if (_settings.Balloon)
             {
                 try { _notify.ShowBalloonTip(10000, "opencode - attenzione", text, ToolTipIcon.Warning); }
-                catch { }
+                catch (Exception ex) { LogError("ShowBalloonTip", ex); }
             }
             if (_settings.Flash) { _flashLeft = 14; _flashOn = true; }
             if (_settings.Sound)
             {
-                try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
+                try { System.Media.SystemSounds.Exclamation.Play(); } catch (Exception ex) { LogError("SystemSounds", ex); }
             }
         }
 
@@ -1784,10 +1815,10 @@ namespace OpencodeTray
                         _notify.Visible = true;
                         UpdateIcon();
                     }
-                    catch { }
+                    catch (Exception ex) { LogError("TaskbarCreated", ex); }
                 };
             }
-            catch { }
+            catch (Exception ex) { LogError("HookExplorer", ex); }
         }
 
         private static void OpenFolder(string path)
@@ -1797,7 +1828,7 @@ namespace OpencodeTray
                 if (!Directory.Exists(path)) Directory.CreateDirectory(path);
                 Process.Start(path);
             }
-            catch { }
+            catch (Exception ex) { LogError("OpenFolder", ex); }
         }
 
         private void WriteIconFile()
@@ -1807,7 +1838,7 @@ namespace OpencodeTray
                 string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'), "OpencodeTray.ico");
                 if (!File.Exists(file)) File.WriteAllBytes(file, LogoFactory.BuildIco(LogoFactory.WorkingColor));
             }
-            catch { }
+            catch (Exception ex) { LogError("WriteIconFile", ex); }
         }
 
         // ------------------------------------------------------------ avvio automatico
@@ -1839,7 +1870,7 @@ namespace OpencodeTray
                     File.Delete(StartupLinkPath);
                 }
             }
-            catch { }
+            catch (Exception ex) { LogError("Autostart", ex); }
             _autostartItem.Checked = _settings.StartWithWindows;
             _settings.Save();
         }
@@ -1917,6 +1948,24 @@ namespace OpencodeTray
         [STAThread]
         private static void Main(string[] args)
         {
+            // Osservabilità (Fase 2): nessuna eccezione deve restare silenziosa.
+            // Ogni handler scrive in tray.log con stack trace completo.
+            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+            {
+                TrayApp.LogError("UnhandledException",
+                    e.ExceptionObject as Exception ?? new Exception(Convert.ToString(e.ExceptionObject)));
+            };
+            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+            {
+                TrayApp.LogError("ThreadException", e.Exception);
+            };
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException +=
+                delegate(object sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e)
+            {
+                TrayApp.LogError("UnobservedTaskException", e.Exception);
+                e.SetObserved();
+            };
+
             bool created;
             try { _mutex = new Mutex(true, "Local\\OpencodeTray.SingleInstance", out created); }
             catch { created = true; }
