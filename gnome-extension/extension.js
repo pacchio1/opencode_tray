@@ -68,7 +68,8 @@ function readJson(path) {
         const [ok, contents] = file.load_contents(null);
         if (!ok || !contents) return null;
         return JSON.parse(decode(contents));
-    } catch (_e) {
+    } catch (e) {
+        logError(`readJson ${path}`, e);
         return null;
     }
 }
@@ -77,7 +78,9 @@ function ensureDir(path) {
     try {
         const dir = Gio.File.new_for_path(path);
         if (!dir.query_exists(null)) dir.make_directory_with_parents(null);
-    } catch (_e) {}
+    } catch (e) {
+        logError(`ensureDir ${path}`, e);
+    }
 }
 
 function writeText(path, text) {
@@ -88,7 +91,8 @@ function writeText(path, text) {
             encoder.encode(text), null, false,
             Gio.FileCreateFlags.REPLACE_DESTINATION, null);
         return true;
-    } catch (_e) {
+    } catch (e) {
+        logError(`writeText ${path}`, e);
         return false;
     }
 }
@@ -104,7 +108,9 @@ function shellQuote(text) {
 function openFolder(path) {
     try {
         Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), null);
-    } catch (_e) {}
+    } catch (e) {
+        logError(`openFolder ${path}`, e);
+    }
 }
 
 function appendLog(message) {
@@ -115,7 +121,32 @@ function appendLog(message) {
         const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
         stream.write_all(encoder.encode(`${stamp}  ${message}\n`), null);
         stream.close(null);
-    } catch (_e) {}
+    } catch (_e) {
+        // ultima spiaggia: il log su file non è scrivibile, resta la console
+        try {
+            console.error(`[opencode-tray] log non disponibile: ${message}`);
+        } catch (_e2) {}
+    }
+}
+
+// Osservabilità (Fase 2): ogni eccezione non gestita finisce nel log con lo
+// stack trace. Le ripetizioni consecutive identiche non riempiono il log
+// (il polling gira ogni 2 s).
+let _lastError = null;
+let _errorRepeat = 0;
+function logError(scope, e) {
+    const key = `${scope}|${e && e.message ? e.message : e}`;
+    if (key === _lastError) {
+        _errorRepeat++;
+        return;
+    }
+    if (_errorRepeat > 0) {
+        appendLog(`ERRORE (stesso errore ripetuto ${_errorRepeat} volte)`);
+        _errorRepeat = 0;
+    }
+    _lastError = key;
+    const stack = e && e.stack ? ` | ${String(e.stack).replace(/\s*\n\s*/g, ' | ')}` : '';
+    appendLog(`ERRORE ${scope}: ${e && e.message ? e.message : e}${stack}`);
 }
 
 // Reads the atomic state file and its mtime (used when the payload has no ts).
@@ -129,9 +160,12 @@ function readStateFile() {
         try {
             const info = file.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null);
             mtime = Number(info.get_attribute_uint64('time::modified')) * 1000;
-        } catch (_e) {}
+        } catch (_e) {
+            // mtime facoltativo: senza, il payload usa il proprio "ts"
+        }
         return {data: JSON.parse(decode(contents)), mtime};
-    } catch (_e) {
+    } catch (e) {
+        logError(`readStateFile ${STATE_FILE}`, e);
         return null;
     }
 }
@@ -247,7 +281,9 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
             if (this._ext) {
                 try {
                     this._ext.disable();
-                } catch (_e) {}
+                } catch (e) {
+                    logError('exit disable', e);
+                }
             }
         });
         this.menu.addMenuItem(this._exitItem);
@@ -307,7 +343,9 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
                 '',
             ].join('\n'));
             appendLog('autostart attivato');
-        } catch (_e) {}
+        } catch (e) {
+            logError('autostart', e);
+        }
     }
 
     _saveTotals() {
@@ -332,7 +370,9 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         try {
             const win = shellQuote(this._ext.path + '/cost-info-window.py');
             GLib.spawn_command_line_async(`python3 ${win} ${shellQuote(REPORT_FILE)}`);
-        } catch (_e) {}
+        } catch (e) {
+            logError('apertura finestra costi', e);
+        }
     }
 
     _poll() {
@@ -378,16 +418,21 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         if (this._settings.balloon) {
             try {
                 Main.notify('opencode - attenzione', Core.alertText(reason));
-            } catch (_e) {}
+            } catch (e) {
+                logError('notifica', e);
+            }
         }
         if (this._settings.sound) {
             try {
                 GLib.spawn_command_line_async('canberra-gtk-play -i dialog-warning');
             } catch (_e) {
+                // canberra assente: fallback intenzionale a paplay
                 try {
                     GLib.spawn_command_line_async(
                         'paplay /usr/share/sounds/freedesktop/stereo/dialog-warning.oga');
-                } catch (_e2) {}
+                } catch (e2) {
+                    logError('suono di avviso', e2);
+                }
             }
         }
         // flash intentionally not implemented: fixed colour on GNOME.
