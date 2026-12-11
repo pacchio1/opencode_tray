@@ -880,13 +880,21 @@ function isRootOrHome(dir) {
   return s === home
 }
 
-// Cartella di lavoro di una sessione dal payload evento (forme v1/v2).
+// Cartella di lavoro di una sessione dal payload evento. opencode 2.x mette il
+// percorso in info.location.directory (Session.Info); le forme v1 restano
+// accettate (`directory`, `info.path`, ...).
 function sessionDirectoryOf(p) {
   if (!p) return ""
-  if (typeof p.directory === "string" && p.directory) return p.directory
-  if (p.info && typeof p.info.directory === "string" && p.info.directory) return p.info.directory
-  if (p.session && typeof p.session.directory === "string" && p.session.directory) return p.session.directory
-  if (p.info && typeof p.info.path === "string" && p.info.path) return p.info.path
+  const candidates = [
+    p.directory,
+    p.info && p.info.directory,
+    p.session && p.session.directory,
+    p.info && p.info.path,
+    p.location && p.location.directory,
+    p.info && p.info.location && p.info.location.directory,
+    p.session && p.session.location && p.session.location.directory,
+  ]
+  for (const c of candidates) if (typeof c === "string" && c) return c
   return ""
 }
 
@@ -900,6 +908,25 @@ function setSessionDirectory(sid, dir) {
   meta.cwd = dir
   meta.project = e.project
   stateDirty = true
+}
+
+// Sessione gia' aperta quando il plugin parte: l'evento puo' non portare la
+// cartella. Si chiede una volta sola al server (ctx.session.get in v2) e si
+// ricorda l'esito. Senza resolver (v1) non cambia nulla.
+const dirAsked = new Set()
+let resolveDirectory = null
+async function ensureDirectory(sid) {
+  if (!resolveDirectory || !sid || dirAsked.has(sid)) return
+  const e = entryOf(sid)
+  const meta = metaOf(sid)
+  if (e.cwd || meta.cwd) { dirAsked.add(sid); return }
+  dirAsked.add(sid)
+  try {
+    const dir = await resolveDirectory(sid)
+    if (dir) setSessionDirectory(sid, dir)
+  } catch (e2) {
+    await diagErr("cartella sessione " + sid, e2)
+  }
 }
 
 function setState(sid, state, reason) {
@@ -1079,7 +1106,8 @@ function sessionOf(properties) {
 }
 
 // ----------------------------------------------------------------- plugin
-export const OpencodeTrayPlugin = async () => {
+export const OpencodeTrayPlugin = async (options = {}) => {
+  resolveDirectory = options.resolveDirectory || null
   await loadPrices()
   // stato precedente (se opencode era stato chiuso): i token non si perdono
   await loadState()
@@ -1148,6 +1176,8 @@ export const OpencodeTrayPlugin = async () => {
           seenEvents.add(event.type)
           await diag("EVT " + event.type)
         }
+        // sessione gia' aperta: se l'evento non porta la cartella, chiedila una volta
+        await ensureDirectory(sessionOf(p))
         switch (event.type) {
           case "session.created": {
             const sid = sessionOf(p)
@@ -1258,7 +1288,8 @@ export const OpencodeTrayPlugin = async () => {
             if (!info) break
             if (info.role === "assistant" && typeof info.id === "string") {
               const sid = typeof info.sessionID === "string" ? info.sessionID : sessionOf(p)
-              const cwd = (info.path && info.path.cwd) || ""
+              const cwd = (info.path && info.path.cwd) ||
+                (info.location && info.location.directory) || ""
               msgModel.set(info.id, {
                 providerID: info.providerID || "",
                 modelID: info.modelID || "",
@@ -1427,7 +1458,17 @@ export default {
   // OpenCode v2 plugin API. The legacy handlers are adapted to v2's event
   // stream and hook registration instead of being returned as a v1 plugin.
   async setup(ctx) {
-    const handlers = await OpencodeTrayPlugin()
+    // v2: la cartella di una sessione si puo' chiedere al server (serve per le
+    // sessioni gia' aperte, che non ricevono un session.created).
+    const resolveDirectory = async (sid) => {
+      try {
+        const info = await ctx.session.get({ sessionID: sid })
+        return (info && info.location && info.location.directory) || ""
+      } catch (e) {
+        return ""
+      }
+    }
+    const handlers = await OpencodeTrayPlugin({ resolveDirectory })
     const controller = new AbortController()
 
     void (async () => {

@@ -69,6 +69,25 @@ function LogContains($text, $sinceLine) {
 }
 function LogLineCount { @(Get-Content -LiteralPath $logFile -ErrorAction SilentlyContinue).Count }
 
+# La tray aggrega il PEGGIORE stato tra le istanze: during the smoke test a real
+# opencode session may already be working/attention, so the transition line for
+# the expected state can be missing. The aggregate must however be AT LEAST the
+# expected state (severity order idle < working < attention < quota).
+$script:sev = @{ Idle = 0; Working = 1; Attention = 2; Quota = 3 }
+function LastStateSince($sinceLine) {
+    $lines = @(Get-Content -LiteralPath $logFile -ErrorAction SilentlyContinue)
+    $tail = if ($sinceLine -lt $lines.Count) { $lines[$sinceLine..($lines.Count - 1)] } else { @() }
+    $state = "Idle"
+    foreach ($l in $tail) {
+        if ($l -match "stato -> (Idle|Working|Attention|Quota)") { $state = $Matches[1] }
+    }
+    return $state
+}
+function CheckState($name, $expected, $sinceLine) {
+    $last = LastStateSince $sinceLine
+    Check $name ($script:sev[$last] -ge $script:sev[$expected]) "ultimo stato: $last (atteso almeno $expected)"
+}
+
 Write-Host "== smoke test tray ==" -ForegroundColor Cyan
 if (-not (TrayProcess)) { StartTray }
 
@@ -84,11 +103,11 @@ try {
     $cwd = Join-Path $env:TEMP "smoke-project"
     $mark = LogLineCount
     PostState "working" $cwd "ses_smoke" $modelRecord
-    Check "stato working registrato" (LogContains "stato -> Working" $mark)
+    CheckState "stato working registrato" "Working" $mark
     PostState "attention" $cwd "ses_smoke" $modelRecord
-    Check "stato attention registrato" (LogContains "stato -> Attention" $mark)
+    CheckState "stato attention registrato" "Attention" $mark
     PostState "quota" $cwd "ses_smoke" $modelRecord
-    Check "stato quota registrato" (LogContains "stato -> Quota" $mark)
+    CheckState "stato quota registrato" "Quota" $mark
 
     # 4: home non e' un progetto
     $homeMark = LogLineCount

@@ -66,8 +66,39 @@ intenzionali (AGENTS.md).
 - smoke tray: 11/11
 - `SMOKE VERDE` con `powershell -ExecutionPolicy Bypass -File smoke.ps1`
 
-## Priorità residue (P2/debito, non toccate)
+## P0 (secondo ciclo) — le sessioni non arrivavano più alla tray con opencode 2.x
 
+**Fatto (segnalato dall'utente: icona mai verde, istanze sbagliate):** la tray restava
+`idle` mentre si lavorava. Catturando i payload reali (`tests/tools/capture-payloads.mjs`):
+`sessions` vuoto e `cwd` = home.
+
+**Causa (verificata con lo spec OpenAPI del server v2.4.3 e `GET /api/session`):**
+in opencode 2.x la cartella di una sessione è `location.directory` (`data.location` negli
+eventi), mentre `sessionDirectoryOf` cercava solo `directory` / `info.directory` /
+`info.path`. Le sessioni restavano senza progetto e `sessionsLine()` le scartava
+(regola anti-istanza-fantasma). Conseguenza: tray sempre idle e istanze solo quelle vecchie
+persistite.
+
+**Fix:**
+- `sessionDirectoryOf` accetta anche `location.directory` (in cima, in `info` e in `session`);
+- `message.updated` legge `info.location.directory` oltre a `info.path.cwd`;
+- per le sessioni già aperte all'avvio (nessun `session.created`) il plugin chiede la
+  cartella al server una sola volta per sessione (`ctx.session.get`), via
+  `OpencodeTrayPlugin({ resolveDirectory })` dal `setup(ctx)` v2. In v1 non cambia nulla.
+
+**Test che lo copre:** `tests/plugin.test.mjs` → "v2: the session directory comes from
+data.location.directory" e "v2: an existing session resolves its directory through the
+server" (entrambi rossi prima del fix, verdi dopo; 51/51 test Node).
+
+## Pulizia dei dati di test
+
+I totali contenevano istanze finte create dagli smoke test (`c:\stress`, `c:\lock`,
+`c:\lock2`, `c:\race`, `c:\race2`, `?` e i loro ultimi cumulativi): erano le "istanze non
+corrette" nel menu. Rimosse con la tray ferma (backup in `%TEMP%\cost-totals.backup.txt`).
+Gli smoke test salvano/ripristinano già i dati utente; questa pulizia ha eliminato le copie
+scritte dopo l'ultimo ripristino.
+
+## Priorità residue (P2/debito, non toccate)
 1. `plugin/opencode-tray.js`: `clean()` vs `safeField()` (due sanitizzatori sovrapposti).
 2. `plugin/opencode-tray.js`: `categoryOf()` usa sia i set sia regex equivalenti.
 3. `msgModel` / `seenEvents` crescono senza pruning in una sessione lunga.

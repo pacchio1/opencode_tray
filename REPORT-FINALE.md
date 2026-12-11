@@ -24,7 +24,6 @@
 | 5 Guardrail | ✅ | questo documento |
 
 ## Comportamento dell'app verificato
-
 | Verifica | Esito | Evidenza |
 | --- | --- | --- |
 | Sessione registrata per progetto | ✅ | smoke tray: `smoke-proj` nei totali |
@@ -36,6 +35,23 @@
 | Icona colorata per stato | ✅ | test C#: i 4 stati hanno colori distinti e il disegno li usa (idle nero, working verde, attention giallo, quota rosso) |
 | La home non è un progetto | ✅ | smoke tray + test C# + test JS |
 | Totali sopravvivono al riavvio | ✅ | smoke tray (stop/start della tray) |
+
+### Secondo ciclo (segnalazione utente: "status non verde, istanze sbagliate")
+
+| Verifica | Esito |
+| --- | --- |
+| Causa trovata | ✅ i payload reali avevano `sessions` vuoto: opencode 2.x usa `location.directory`, il plugin non lo leggeva |
+| Fix | ✅ plugin: location + risoluzione via `ctx.session.get` per le sessioni già aperte |
+| Test | ✅ 2 nuovi test plugin (rossi prima, verdi dopo) |
+| Istanze finte nei totali | ✅ rimosse (backup salvato) |
+| Attivazione | ⏳ richiede `opencode service restart` (riavvia il server di questa conversazione: da eseguire quando decidi tu) |
+
+### Screenshot come evidenza (richiesto)
+
+`tests/tools/screenshot.ps1` (Windows: striscia inferiore) e `tests/tools/screenshot.sh`
+(Linux: striscia superiore) catturano l'area tray/panel, la salvano in `tests/artifacts/`
+e contano i pixel dei 4 colori di stato (`-Expect working` fa fallire se assente).
+È invocato come passo 4/4 di `smoke.ps1`.
 
 ## Cosa è rimasto (priorità residue, non toccate)
 

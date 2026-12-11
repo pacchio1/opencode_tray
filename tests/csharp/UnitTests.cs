@@ -36,6 +36,13 @@ namespace OpencodeTray.Tests
             return mi.Invoke(null, args);
         }
 
+        private static object PrivateOn(object target, string method, params object[] args)
+        {
+            MethodInfo mi = target.GetType().GetMethod(method, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+            if (mi == null) throw new InvalidOperationException("metodo non trovato: " + target.GetType().Name + "." + method);
+            return mi.Invoke(target, args);
+        }
+
         private static int Main()
         {
             DeltaTests();
@@ -45,6 +52,7 @@ namespace OpencodeTray.Tests
             FormatTests();
             SafeFileTests();
             IconTests();
+            CostReportTests();
             Console.WriteLine((_fail == 0 ? "OK" : "FALLITI") + ": " + _pass + " passati, " + _fail + " falliti");
             return _fail == 0 ? 0 : 1;
         }
@@ -203,6 +211,36 @@ namespace OpencodeTray.Tests
                 seen.Add(kv.Value.ToArgb());
             }
             Eq("icona: 4 colori di stato distinti", 4, seen.Count);
+        }
+
+        // Report della finestra "Cost info": stessa funzione usata dal menu,
+        // chiamata su un'istanza TrayApp NON inizializzata (nessuna UI, nessuna
+        // porta) con le sole strutture dati impostate via reflection.
+        private static void CostReportTests()
+        {
+            Instance inst = new Instance { Name = "proj", Live = true, State = TrayState.Working };
+            inst.Accumulate("opencode/m1", new ModelStat
+            {
+                Provider = "opencode", Model = "m1", PricedAs = "m1",
+                Input = 1000, Output = 100, Cost = 0.004,
+            });
+            SessionStat sess = new SessionStat { Live = true, FirstAt = 1000, Cost24h = 0.1, Cost7d = 0.3 };
+            inst.Sessions["ses1"] = sess;
+
+            TrayApp app = (TrayApp)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(TrayApp));
+            Dictionary<string, Instance> instances = new Dictionary<string, Instance>();
+            instances["c:\\proj"] = inst;
+            typeof(TrayApp).GetField("_instances", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(app, instances);
+
+            string report = (string)PrivateOn(app, "BuildCostReport");
+            Check("report: intestazione", report.Contains("STIMA COSTI OPENCODE"));
+            Check("report: progetto e stato", report.Contains("== proj  [sta lavorando]"), report.Split('\n')[5]);
+            Check("report: modello con prezzo", report.Contains("opencode/m1"));
+            Check("report: token input", report.Contains("1,000 tok"));
+            Check("report: subtotale in dollari", report.Contains("subtotale") && report.Contains("0.0040 $"));
+            Check("report: totale progetto", report.Contains("totale progetto"));
+            Check("report: tre totali", report.Contains("TOTALE STIMATO") && report.Contains("ultimi 24 ore") && report.Contains("ultimi 7 giorni"));
         }
     }
 }

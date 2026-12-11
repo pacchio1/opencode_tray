@@ -23,9 +23,17 @@ powershell -ExecutionPolicy Bypass -File (Join-Path $Root "tests\csharp\run-test
 if ($LASTEXITCODE -ne 0) { $failed += "csharp" }
 
 if (-not $SkipTray) {
-    Write-Host "== 3/3 smoke tray ==" -ForegroundColor Cyan
+    Write-Host "== 3/4 smoke tray ==" -ForegroundColor Cyan
     powershell -ExecutionPolicy Bypass -File (Join-Path $Root "tests\smoke-tray.ps1")
     if ($LASTEXITCODE -ne 0) { $failed += "tray" }
+}
+
+Write-Host "== 4/4 screenshot area tray ==" -ForegroundColor Cyan
+if (Test-Path (Join-Path $Root "tests\tools\screenshot.ps1")) {
+    powershell -ExecutionPolicy Bypass -File (Join-Path $Root "tests\tools\screenshot.ps1")
+    if ($LASTEXITCODE -ne 0) { $failed += "screenshot" }
+} else {
+    Write-Host "  screenshot.ps1 assente (solo Windows): salto"
 }
 
 if ($failed.Count -gt 0) {
