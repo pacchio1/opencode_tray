@@ -81,6 +81,13 @@ function LastStateSince($sinceLine) {
     foreach ($l in $tail) {
         if ($l -match "stato -> (Idle|Working|Attention|Quota)") { $state = $Matches[1] }
     }
+    # nessuna transizione dopo il mark: vale l'ultimo stato del log
+    # (la tray puo' essere gia' in quello stato per una sessione reale)
+    if (-not ($tail -join "`n" -match "stato -> ")) {
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+            if ($lines[$i] -match "stato -> (Idle|Working|Attention|Quota)") { $state = $Matches[1]; break }
+        }
+    }
     return $state
 }
 function CheckState($name, $expected, $sinceLine) {

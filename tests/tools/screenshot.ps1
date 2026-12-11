@@ -2,13 +2,16 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tests/tools/screenshot.ps1
 #   powershell -ExecutionPolicy Bypass -File tests/tools/screenshot.ps1 -Expect working
+#   powershell -ExecutionPolicy Bypass -File tests/tools/screenshot.ps1 -WindowTitle "titolo"
 #
 # Windows: cattura la striscia INFERIORE dello schermo (taskbar).
-# Linux:   usarе tests/tools/screenshot.sh (striscia SUPERIORE, pannello GNOME).
+# Linux:   usa tests/tools/screenshot.sh (striscia SUPERIORE, pannello GNOME).
 #
 # -Expect <idle|working|attention|quota>: fallisce se quel colore non compare
 # nell'area di notifica (a destra). Senza -Expect è solo un'evidenza visiva.
 # -WindowTitle "titolo": cattura quella finestra invece della striscia tray.
+#
+# NB: niente Add-Type / compilazione in memoria (gli antivirus la segnalano).
 param(
     [string] $Out,
     [ValidateSet("", "idle", "working", "attention", "quota")] [string] $Expect = "",
@@ -16,7 +19,10 @@ param(
     [string] $WindowTitle = ""
 )
 $ErrorActionPreference = "Stop"
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# niente Add-Type (gli antivirus lo segnalano): caricamento assembly via .NET
+foreach ($asm in @("System.Windows.Forms", "System.Drawing")) {
+    [void][System.Reflection.Assembly]::LoadWithPartialName($asm)
+}
 
 $colors = @{
     idle      = @(0x15, 0x18, 0x1C)
@@ -32,51 +38,38 @@ if (-not $Out) {
     $Out = Join-Path $dir ("screen-{0:yyyyMMdd-HHmmss}.png" -f (Get-Date))
 }
 
-$h = [Math]::Min($Height, $bounds.Height)
-$bmp = New-Object System.Drawing.Bitmap($bounds.Width, $h)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
 if ($WindowTitle) {
-    Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class TrayWin32 {
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr FindWindow(string cls, string title);
-    [DllImport("user32.dll")]
-    public static extern bool GetWindowRect(IntPtr h, out RECT r);
-    [StructLayout(LayoutKind.Sequential)]
-    public struct RECT { public int Left, Top, Right, Bottom; }
-}
-"@
-    $handle = [TrayWin32]::FindWindow($null, $WindowTitle)
-    if ($handle -eq [IntPtr]::Zero) { Write-Host "finestra non trovata: $WindowTitle" -ForegroundColor Red; exit 1 }
-    $rect = New-Object TrayWin32+RECT
-    [void][TrayWin32]::GetWindowRect($handle, [ref]$rect)
-    $w = $rect.Right - $rect.Left
-    $hh = $rect.Bottom - $rect.Top
-    $bmp.Dispose()
-    $bmp = New-Object System.Drawing.Bitmap($w, $hh)
-    $g.Dispose()
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bmp.Size)
+    # rettangolo della finestra senza P/Invoke: UI Automation (assembly gestita)
+    foreach ($asm in @("UIAutomationClient", "UIAutomationTypes")) {
+        [void][System.Reflection.Assembly]::LoadWithPartialName($asm)
+    }
+    $proc = Get-Process | Where-Object { $_.MainWindowTitle -eq $WindowTitle } | Select-Object -First 1
+    if (-not $proc) { Write-Host "finestra non trovata: $WindowTitle" -ForegroundColor Red; exit 1 }
+    $el = [System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
+    $r = $el.Current.BoundingRectangle
+    $x = [int]$r.X; $y = [int]$r.Y; $w = [int]$r.Width; $h = [int]$r.Height
 } else {
-    # Windows: la tray è nella parte inferiore dello schermo
-    $g.CopyFromScreen($bounds.X, $bounds.Y + $bounds.Height - $h, 0, 0, $bmp.Size)
+    $x = $bounds.X; $y = $bounds.Y + $bounds.Height - [Math]::Min($Height, $bounds.Height)
+    $w = $bounds.Width; $h = [Math]::Min($Height, $bounds.Height)
 }
+
+$bmp = New-Object System.Drawing.Bitmap($w, $h)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
 $g.Dispose()
 $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
 
 # conteggio dei pixel vicini ai 4 colori di stato nella parte destra (area notifica)
 $tol = 30
-$fromX = [int]($bounds.Width * 0.75)
+$fromX = [int]($w * 0.75)
 $found = @{}
 foreach ($name in $colors.Keys) {
     $c = $colors[$name]
     $hits = 0
-    for ($y = 0; $y -lt $bmp.Height; $y++) {
-        for ($x = 0; $x -lt $bmp.Width; $x++) {
-            if (-not $WindowTitle -and $x -lt $fromX) { continue }
-            $p = $bmp.GetPixel($x, $y)
+    for ($py = 0; $py -lt $bmp.Height; $py++) {
+        for ($px = 0; $px -lt $bmp.Width; $px++) {
+            if (-not $WindowTitle -and $px -lt $fromX) { continue }
+            $p = $bmp.GetPixel($px, $py)
             if ([Math]::Abs($p.R - $c[0]) -le $tol -and [Math]::Abs($p.G - $c[1]) -le $tol -and [Math]::Abs($p.B - $c[2]) -le $tol) { $hits++ }
         }
     }

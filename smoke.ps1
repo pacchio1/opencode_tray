@@ -7,10 +7,9 @@
 # 3. smoke test end-to-end sulla tray Windows in esecuzione
 #
 # -SkipTray: salta il punto 3 (es. macchina senza tray installata).
-# -WithCsharp: esegue anche i test C#. NON eseguirlo su macchine con Cynet:
-#   l'invocazione di csc.exe da PowerShell viene segnalata come
-#   "Malicious Script Command" (Alert Only). Di default e' saltato.
-param([switch] $SkipTray, [switch] $WithCsharp)
+# -WithScreenshot: cattura anche l'area tray. NON eseguirlo su macchine con Cynet:
+#   la cattura schermo viene segnalata come "Malicious Script Command".
+param([switch] $SkipTray, [switch] $WithCsharp, [switch] $WithScreenshot)
 $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
 $failed = @()
@@ -36,7 +35,9 @@ if (-not $SkipTray) {
 }
 
 Write-Host "== 4/4 screenshot area tray ==" -ForegroundColor Cyan
-if (Test-Path (Join-Path $Root "tests\tools\screenshot.ps1")) {
+if (-not $WithScreenshot) {
+    Write-Host "  saltato (antivirus Cynet: usa -WithScreenshot con esclusioni attive)"
+} elseif (Test-Path (Join-Path $Root "tests\tools\screenshot.ps1")) {
     powershell -ExecutionPolicy Bypass -File (Join-Path $Root "tests\tools\screenshot.ps1")
     if ($LASTEXITCODE -ne 0) { $failed += "screenshot" }
 } else {
