@@ -185,6 +185,17 @@ test("sessions of the same project share one instance; labels match Windows", ()
   assert.equal(t.instanceLabel(inst), "proj - in attesa (permesso) - 2 sessioni");
 });
 
+test("an attention instance shows the request reason, not the running activity", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([
+    sessionLine({ sid: "a", cwd: "/w/proj", project: "proj", state: "attention", reason: "opencode asks you for a response", activity: "modello" }),
+  ]), NOW);
+  t.recompute(NOW, 25);
+  const [inst] = t.instanceList();
+  // prima mostrava "(modello)": non si capiva quale istanza facesse la domanda
+  assert.equal(t.instanceLabel(inst), "proj - in attesa (opencode asks you for a response)");
+});
+
 test("instance list shows only live non-idle instances", () => {
   const t = new Core.TrayModel();
   t.applyUpdate(payload([

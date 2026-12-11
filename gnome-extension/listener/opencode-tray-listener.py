@@ -8,11 +8,15 @@ opencode-tray.js and writes the payload, atomically, to
 
 This is the Linux equivalent of StateServer in src/OpencodeTray.cs:
 it does not interpret the data, it only validates it and hands it over.
+
+Osservabilità: ogni eccezione imprevista viene stampata su stderr con lo
+stack trace completo (lo stack la lancia: python3 listener ... 2> log).
 """
 import json
 import os
 import sys
 import time
+import traceback
 import http.server
 import socketserver
 
@@ -21,6 +25,13 @@ PORT = int(os.getenv("OPENCODE_TRAY_PORT", "47110"))
 # (and so the same listener can run on non-Linux systems).
 OUT = os.getenv("OPENCODE_TRAY_STATE_FILE", "/tmp/opencode-tray-state.json")
 MAX_BODY = 8 * 1024 * 1024
+
+
+def log_error(scope, exc):
+    """Errore imprevisto: stderr con stack trace completo (mai il payload)."""
+    print("ERRORE %s: %s" % (scope, exc), file=sys.stderr)
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    sys.stderr.flush()
 
 
 class ReusableTCPServer(socketserver.ThreadingTCPServer):
@@ -86,6 +97,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             os.replace(tmp, OUT)
         except Exception as e:
             self._reply(500, "write failed: " + str(e))
+            log_error("scrittura stato " + OUT, e)
             return
 
         self._reply(200, '{"ok":true}')
@@ -95,7 +107,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             with open(OUT, encoding="utf-8") as f:
                 text = f.read()
-        except Exception:
+        except FileNotFoundError:
+            text = "{}"  # nessun payload ancora ricevuto: non è un errore
+        except Exception as e:
+            log_error("lettura stato " + OUT, e)
             text = "{}"
         self._reply(200, text)
 

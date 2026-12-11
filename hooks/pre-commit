@@ -1,0 +1,38 @@
+#!/bin/sh
+# pre-commit (Fase 5) - controlli veloci prima di ogni commit.
+# Installazione: git config core.hooksPath hooks
+#
+# NON esegue lo smoke tray completo: riavvia la tray dell'utente.
+# Per il controllo completo: powershell -ExecutionPolicy Bypass -File smoke.ps1
+
+set -e
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+echo "[pre-commit] sintassi JS..."
+for f in plugin/opencode-tray.js gnome-extension/lib/core.js gnome-extension/extension.js; do
+    node --check "$f"
+done
+
+echo "[pre-commit] sintassi Python..."
+# attenzione: su Windows "python"/"python3" possono essere l'alias del Microsoft
+# Store (esiste come comando ma fallisce): verificare che l'interprete funzioni
+PY=""
+if python3 -c "import sys" >/dev/null 2>&1; then PY=python3
+elif python -c "import sys" >/dev/null 2>&1; then PY=python
+fi
+if [ -n "$PY" ]; then
+    "$PY" -m py_compile gnome-extension/listener/opencode-tray-listener.py \
+        gnome-extension/cost-info-window.py gnome-extension/tools/send-test-state.py
+else
+    echo "[pre-commit] python non disponibile: controllo saltato"
+fi
+
+echo "[pre-commit] test Node..."
+node --test "tests/**/*.test.mjs"
+
+# I test C# NON sono nel hook: su macchine con Cynet l'invocazione di csc.exe da
+# PowerShell viene segnalata come "Malicious Script Command" (Alert Only).
+# Eseguirli a mano con esclusioni attive: tests/csharp/run-tests.ps1
+
+echo "[pre-commit] OK"

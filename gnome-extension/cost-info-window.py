@@ -13,8 +13,15 @@ import os
 import subprocess
 import sys
 import tempfile
+import traceback
 
 DEFAULT_STATE = os.getenv("OPENCODE_TRAY_STATE_FILE", "/tmp/opencode-tray-state.json")
+
+
+def warn(scope, exc):
+    """Errore imprevisto: stderr con stack trace (mai il contenuto del report)."""
+    print("ERRORE %s: %s" % (scope, exc), file=sys.stderr)
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
 
 
 def state_summary(data):
@@ -53,7 +60,7 @@ def load_text(path):
         with open(path, encoding="utf-8-sig") as f:
             raw = f.read()
     except Exception as e:
-        return "Impossibile leggere " + path + ": " + str(e)
+        return "Impossibile leggere " + path + ": " + str(e) + "\n" + traceback.format_exc()
     if path.endswith(".json"):
         try:
             return state_summary(json.loads(raw))
@@ -131,8 +138,8 @@ def fallback(text, path):
     try:
         subprocess.run(["xmessage", "-center", text[:500]], check=False)
         return
-    except Exception:
-        pass
+    except Exception as e:
+        warn("xmessage", e)
     print(text)
 
 

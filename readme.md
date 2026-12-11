@@ -135,6 +135,20 @@ node --test "tests/**/*.test.mjs"
 bash tests/gnome/nested-session.sh
 ```
 
+Windows: all checks with one command (Node tests, C# tray tests, end-to-end smoke on the
+running tray - it saves/restores your cost data and restarts the tray):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File smoke.ps1
+# or skip the tray part:
+powershell -ExecutionPolicy Bypass -File smoke.ps1 -SkipTray
+```
+
+The C# tray tests compile `src/OpencodeTray.cs` with a test entry point (no changes to
+the production code): `powershell -ExecutionPolicy Bypass -File tests/csharp/run-tests.ps1`.
+A pre-commit hook (syntax, Node tests, C# tests) is installed with
+`git config core.hooksPath hooks`.
+
 ## Usage
 
 **Windows**: the icon is in the hidden icon tray. If you don't see it, drag it out from

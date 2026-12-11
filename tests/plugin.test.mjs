@@ -35,8 +35,41 @@ test("plugin sends session lines with project, cwd and state", async (t) => {
   assert.match(working.sessions, /^s1\|proj\|\/work\/proj\|working\|/);
 });
 
-test("a session launched from home is not reported as a project", async (t) => {
-  const { tray, env, handlers } = await setup(t);
+test("v2: the session directory comes from data.location.directory", async (t) => {
+  const { tray, handlers } = await setup(t);
+  // opencode 2.x session.created event: { data: { sessionID, location: { directory } } }
+  await handlers.event(event("session.created", { sessionID: "s1", location: { directory: "/work/v2proj" } }));
+  await handlers.event(event("session.execution.started", { sessionID: "s1" }));
+  const working = await tray.next((p) => p.state === "working");
+  assert.match(working.sessions, /^s1\|v2proj\|\/work\/v2proj\|working\|/);
+});
+
+test("v2: an existing session resolves its directory through the server", async (t) => {
+  const tray = await startMockTray();
+  const env = pluginEnv();
+  const mod = await loadPlugin({ port: tray.port, appdata: env.appdata, home: env.home });
+  const asked = [];
+  const handlers = await mod.OpencodeTrayPlugin({
+    resolveDirectory: async (sid) => {
+      asked.push(sid);
+      return "/work/lazy";
+    },
+  });
+  t.after(async () => {
+    try { handlers.dispose?.(); } catch {}
+    await tray.close();
+  });
+
+  // nessun evento porta la cartella: la si chiede al server una sola volta
+  await handlers.event(event("session.execution.started", { sessionID: "s1" }));
+  const working = await tray.next((p) => p.state === "working");
+  assert.match(working.sessions, /^s1\|lazy\|\/work\/lazy\|working\|/);
+  await handlers.event(event("session.step.started", { sessionID: "s1" }));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(asked, ["s1"], "la cartella di una sessione si chiede una volta sola");
+});
+
+test("a session launched from home is not reported as a project", async (t) => {  const { tray, env, handlers } = await setup(t);
   await handlers.event(event("session.created", { sessionID: "s1", directory: env.home }));
   await handlers.event(event("session.execution.started", { sessionID: "s1" }));
 
