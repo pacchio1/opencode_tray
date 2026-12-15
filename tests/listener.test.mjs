@@ -131,3 +131,48 @@ test("listener: valid POST is stored atomically, invalid ones are rejected", { s
   assert.equal(got.state, "attention");
   assert.equal(stderr.includes("Traceback"), false, stderr);
 });
+
+test("listener: concurrent POSTs do not race on the state file", { skip: !PYTHON }, async (t) => {
+  // Regression: ThreadingTCPServer + a shared OUT+".tmp" made parallel
+  // heartbeats (multiple opencode instances) fail with FileNotFoundError
+  // on os.replace, dropping updates and flooding the log with tracebacks.
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-listener-storm-"));
+  const stateFile = path.join(base, "opencode-tray-state.json");
+  const port = await freePort();
+  const child = spawn(PYTHON, [LISTENER], {
+    env: {
+      ...process.env,
+      OPENCODE_TRAY_PORT: String(port),
+      OPENCODE_TRAY_STATE_FILE: stateFile,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (c) => (stderr += c.toString()));
+  t.after(() => {
+    try {
+      child.kill();
+    } catch {}
+  });
+
+  const url = `http://127.0.0.1:${port}/state`;
+  await waitForServer(url);
+
+  const N = 40;
+  const results = await Promise.all(
+    Array.from({ length: N }, (_, i) =>
+      fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ state: "working", ts: 1000 + i }),
+      }).then((r) => r.status)
+    )
+  );
+  assert.deepEqual(results, Array(N).fill(200), "every concurrent POST must succeed");
+
+  const saved = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  assert.equal(saved.state, "working");
+  assert.ok(saved.ts >= 1000 && saved.ts < 1000 + N, "final file is a valid payload");
+  assert.equal(stderr.includes("Traceback"), false, stderr);
+  assert.equal(stderr.includes("ERRORE"), false, stderr);
+});

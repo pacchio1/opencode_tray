@@ -38,7 +38,7 @@ const INSTANCE = String(process.pid || "0")
 
 // plugin version: tray does not use it, only to verify which
 // version was loaded in memory by each opencode process
-const PLUGIN_V = 23
+const PLUGIN_V = 24
 
 const REASON_QUESTION = "opencode asks you for a response"
 const REASON_PERMISSION = "opencode asks for a permission"
@@ -715,7 +715,8 @@ async function saveState() {
     }
 
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    const tmp = file + ".tmp"
+    // suffisso per-istanza: piu' processi opencode non si pestano lo stesso .tmp
+    const tmp = file + "." + INSTANCE + ".tmp"
     fs.writeFileSync(tmp, lines.join("\n") + "\n", "utf8")
     try {
       fs.renameSync(tmp, file)
@@ -740,8 +741,14 @@ async function diag(line) {
       try {
         fs.mkdirSync(dir, { recursive: true })
       } catch {}
+      // rotazione semplice: il log diagnostico non deve crescere all'infinito
+      const logFile = path.join(dir, "plugin-events.log")
+      try {
+        if (fs.statSync(logFile).size > 1024 * 1024)
+          fs.renameSync(logFile, logFile + ".old")
+      } catch {}
       fs.appendFileSync(
-        path.join(dir, "plugin-events.log"),
+        logFile,
         new Date().toISOString() + "  pid" + INSTANCE + "  " + line + "\n"
       )
     }
@@ -1365,7 +1372,17 @@ export const OpencodeTrayPlugin = async (options = {}) => {
           await diag("EVT " + event.type)
         }
         if (event.type.indexOf("shell.") === 0) {
-          try { await diag("SHELL-EVENT " + event.type + " " + JSON.stringify(p).slice(0, 1200)) } catch (e) {}
+          // solo metadati: il payload contiene il comando shell, che non
+          // deve finire in chiaro nel log diagnostico
+          try {
+            const info = (p && p.info) || {}
+            await diag(
+              "SHELL-EVENT " + event.type +
+              " id=" + (shellIdOf(p) || "?") +
+              " sid=" + (shellSessionOf(p) || "?") +
+              " status=" + (info.status || p?.status || "?")
+            )
+          } catch (e) {}
         }
         // sessione gia' aperta: se l'evento non porta la cartella, chiedila una volta
         await ensureDirectory(sessionOf(p))

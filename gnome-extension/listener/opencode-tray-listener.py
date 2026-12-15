@@ -19,6 +19,7 @@ import time
 import traceback
 import http.server
 import socketserver
+import threading
 
 PORT = int(os.getenv("OPENCODE_TRAY_PORT", "47110"))
 # State file: /tmp by default; overridable so tests can use a temp folder
@@ -83,11 +84,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # sender did not provide its own "ts".
         data.setdefault("receivedAt", int(time.time() * 1000))
 
+        # Unique tmp per request thread: with a shared OUT+".tmp" concurrent
+        # POSTs race (one thread replaces the file, the other then fails
+        # with FileNotFoundError and the update is lost). Same per-process
+        # suffix pattern as the Windows tray (OpencodeTray.cs).
+        tmp = "%s.%d.%d.tmp" % (OUT, os.getpid(), threading.get_ident())
         try:
             out_dir = os.path.dirname(OUT)
             if out_dir:
                 os.makedirs(out_dir, exist_ok=True)
-            tmp = OUT + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(json.dumps(data, ensure_ascii=False))
                 f.flush()
@@ -96,6 +101,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # (os.rename fails on Windows in that case)
             os.replace(tmp, OUT)
         except Exception as e:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
             self._reply(500, "write failed: " + str(e))
             log_error("scrittura stato " + OUT, e)
             return
