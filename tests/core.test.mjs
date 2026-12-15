@@ -160,18 +160,25 @@ test("recompute aggregates the worst state across sessions and instances", () =>
   assert.equal(t.recompute(NOW + 1000, 25).state, "attention");
 });
 
-test("shell (purple) beats working but not attention or quota", () => {
+test("working (green) beats shell (purple); purple alone, attention and quota stay on top", () => {
   const t = new Core.TrayModel();
   t.applyUpdate(payload([
     sessionLine({ sid: "a", cwd: "/w/a", state: "working" }),
     sessionLine({ sid: "b", cwd: "/w/b", state: "shell", activity: "shell" }),
   ]), NOW);
-  assert.equal(t.recompute(NOW, 25).state, "shell");
+  assert.equal(t.recompute(NOW, 25).state, "working");
   const labels = t.instanceList().map((i) => t.instanceLabel(i));
   assert.ok(
     labels.some((l) => l.includes("shell/subagent in esecuzione")),
     `labels: ${labels.join(" / ")}`
   );
+
+  // purple alone (no model working anywhere) still shows
+  t.applyUpdate(payload([
+    sessionLine({ sid: "a", cwd: "/w/a", state: "idle" }),
+    sessionLine({ sid: "b", cwd: "/w/b", state: "shell", activity: "shell" }),
+  ]), NOW + 500);
+  assert.equal(t.recompute(NOW + 500, 25).state, "shell");
 
   t.applyUpdate(payload([
     sessionLine({ sid: "a", cwd: "/w/a", state: "working" }),

@@ -112,23 +112,34 @@ TestCase {
         compare(stale.view.icon, "icon-idle");
     }
 
-    function test_shell_state_beats_working() {
+    function test_working_beats_shell_and_purple_alone_shows() {
         let now = 4000000;
         const controller = new Tray.TrayController({
             homeDir: "/home/user",
             now: function () { return now; },
         });
         const working = "s1|proj|/home/user/proj|working||modello|0|0|0|";
+        const idle = "s1|proj|/home/user/proj|idle|||0|0|0|";
         const shell = "s2|other|/home/user/other|shell||shell|0|0|0|";
+        // green beats purple when a model is working anywhere
         const text = JSON.stringify({
-            state: "shell", sessions: working + "\n" + shell, timing: "100|0|0", ts: now,
+            state: "working", sessions: working + "\n" + shell, timing: "100|0|0", ts: now,
         });
         const out = controller.applyStateText(text);
-        compare(out.view.state, "shell");
-        compare(out.view.icon, "icon-shell");
-        compare(out.view.statusLine, "stato: viola, shell/subagent in esecuzione - 2 istanze opencode");
+        compare(out.view.state, "working");
+        compare(out.view.icon, "icon-working");
+        compare(out.view.statusLine, "stato: verde, sta lavorando - 2 istanze opencode");
         verify(out.view.instances.join("\n").indexOf("shell/subagent in esecuzione") !== -1);
         compare(Tray.iconForState("shell"), "icon-shell");
+
+        // purple alone (no model working) still shows
+        const text2 = JSON.stringify({
+            state: "shell", sessions: idle + "\n" + shell, timing: "100|0|0", ts: now,
+        });
+        const out2 = controller.applyStateText(text2);
+        compare(out2.view.state, "shell");
+        compare(out2.view.icon, "icon-shell");
+        compare(out2.view.statusLine, "stato: viola, shell/subagent in esecuzione - 2 istanze opencode");
     }
 
     function test_repeated_payload_not_double_counted() {

@@ -38,7 +38,7 @@ const INSTANCE = String(process.pid || "0")
 
 // plugin version: tray does not use it, only to verify which
 // version was loaded in memory by each opencode process
-const PLUGIN_V = 24
+const PLUGIN_V = 25
 
 const REASON_QUESTION = "opencode asks you for a response"
 const REASON_PERMISSION = "opencode asks for a permission"
@@ -828,8 +828,8 @@ function project() {
 function severity(state) {
   if (state === "quota") return 4
   if (state === "attention") return 3
-  if (state === "shell") return 2
-  if (state === "working") return 1
+  if (state === "working") return 2
+  if (state === "shell") return 1
   return 0
 }
 

@@ -38,8 +38,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
 export const SEVERITY = Object.freeze({
   idle: 0,
-  working: 1,
-  shell: 2,
+  shell: 1,
+  working: 2,
   attention: 3,
   quota: 4,
 });

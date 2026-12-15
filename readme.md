@@ -11,7 +11,8 @@ Stealth by default: no popup, sound or animation — only the icon color.
 | 🔴 Red | credits exhausted (`Free usage limit reached`) |
 | ⚫ Black | finished, waiting for your next message (or OpenCode closed) |
 
-Priority when several sessions are open: red > yellow > purple > green > black.
+Priority when several sessions are open: red > yellow > green > purple > black.
+Purple shows only while no main model is working.
 
 ## Requirements
 
@@ -103,7 +104,8 @@ The plugin (`plugin/opencode-tray.js`, same file on all platforms) tracks each
 session, sends a heartbeat every 4 s, and reports the most urgent state.
 Yellow stays until your question/permission/error is handled; red (quota)
 holds at least 30 s and clears on your next message. Purple covers background
-shells/subagents, including after the turn ends.
+shells/subagents, including after the turn ends — but green (a model working)
+wins over purple when sessions overlap.
 
 Files/logs: Windows tray log `%APPDATA%\opencode-tray\tray.log`;
 Linux listener log `/tmp/opencode-tray-listener.log`, state `/tmp/opencode-tray-state.json`.

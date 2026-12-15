@@ -23,8 +23,8 @@ namespace OpencodeTray
     internal enum TrayState
     {
         Idle = 0,
-        Working = 1,
-        Shell = 2,      // shell/subagent ancora in esecuzione: icona viola
+        Shell = 1,      // shell/subagent ancora in esecuzione: icona viola
+        Working = 2,
         Attention = 3,
         Quota = 4       // crediti opencode esauriti: icona rossa
     }

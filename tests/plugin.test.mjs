@@ -251,15 +251,18 @@ test("a child (subagent) session still working is purple even with model activit
   assert.match(shell.sessions, /^child\|proj\|\/work\/proj\|shell\|/m);
 });
 
-test("purple beats green across sessions, but attention beats purple", async (t) => {
+test("green beats purple across sessions, but attention beats both", async (t) => {
   const { tray, handlers } = await setup(t);
   await handlers.event(event("session.created", { sessionID: "s1", directory: "/work/proj" }));
   await handlers.event(event("session.created", { sessionID: "s2", directory: "/work/other" }));
   await handlers.event(event("session.step.started", { sessionID: "s1" }));
   await tray.next((p) => p.state === "working");
 
+  // s2 runs a shell (purple per-session) but s1's model is working: green wins
   await handlers["tool.execute.before"]({ tool: "bash", sessionID: "s2" });
-  await tray.next((p) => p.state === "shell");
+  handlers.__heartbeat();
+  const green = await tray.next((p) => p.state === "working" && /\|shell\|/.test(p.sessions));
+  assert.match(green.sessions, /^s2\|other\|\/work\/other\|shell\|/m);
 
   await handlers.event(event("permission.asked", { sessionID: "s2" }));
   await tray.next((p) => p.state === "attention");

@@ -3,7 +3,9 @@
 /goal Quando una shell o un subagent sta ancora lavorando (tool shell in
 esecuzione, tool subagent in esecuzione, oppure sessione figlia/subagent al
 lavoro con la principale ferma), l'icona del tray è **viola** su tutti i
-frontend (Windows, GNOME, KDE), sopra il verde ma sotto giallo e rosso.
+frontend (Windows, GNOME, KDE), sotto il verde ma sopra il nero; giallo e
+rosso restano sopra a entrambi. (Decisione invertita il 2026-12-15: prima
+il viola vinceva sul verde, ora il verde vince sul viola.)
 
 DONE WHEN:
 □ Payload del plugin: una sessione `working` con attività shell/subagent (o
@@ -13,7 +15,7 @@ DONE WHEN:
   la shell non esce, via eventi `shell.created/exited` (mappa owner per gli
   id) e part del tool (`input.background`, `metadata.status`).
 □ `node --test "tests/**/*.test.mjs"` verde (nuovi casi: shell, subagent,
-  figlio con parentID, shell batte working, attention/quota battono shell).
+  figlio con parentID, working batte shell, attention/quota battono entrambi).
 □ `bash tests/plasma/run-tests.sh` verde; `qmllint` pulito.
 □ KDE live: plasmoid reinstallato e plasmashell riavviato; payload di prova
   `shell` → icona viola visibile nel pannello.
@@ -25,8 +27,8 @@ INVARIANTS:
 - Dentro il plugin lo stato interno resta `working`: `shell` è derivato a
   livello di output (`effectiveState`), così guardie pending/quota e watchdog
   non cambiano comportamento.
-- Giallo (attention) e rosso (quota) restano sopra il viola; il viola resta
-  sopra il verde. Ordinamento severità: idle 0, working 1, shell 2,
+- Giallo (attention) e rosso (quota) restano sopra a verde e viola; il verde
+  resta sopra il viola. Ordinamento severità: idle 0, shell 1, working 2,
   attention 3, quota 4.
 - Nessun test esistente indebolito: si aggiungono casi, si correggono solo
   asserzioni che descrivono il vecchio comportamento del tool shell.
