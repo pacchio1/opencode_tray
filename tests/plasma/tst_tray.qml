@@ -1,0 +1,188 @@
+// Controller logic of the KDE plasmoid (tray.mjs) plus the shell commands it
+// generates, executed for real through the same Plasma5Support DataSource the
+// applet uses. Runs on the staged package, i.e. what gets installed.
+import QtQuick
+import QtTest
+import org.kde.plasma.plasma5support as P5Support
+import "../artifacts/plasmoid/contents/lib/tray.mjs" as Tray
+
+TestCase {
+    name: "TrayController"
+
+    P5Support.DataSource {
+        id: io
+        engine: "executable"
+        connectedSources: []
+        property var callbacks: ({})
+        onNewData: function (source, data) {
+            io.disconnectSource(source);
+            const callback = io.callbacks[source];
+            if (callback) {
+                delete io.callbacks[source];
+                callback(String(data["stdout"] !== undefined ? data["stdout"] : ""));
+            }
+        }
+        function run(command, callback) {
+            if (callback) callbacks[command] = callback;
+            connectSource(command);
+        }
+    }
+
+    SignalSpy { id: ioSpy; target: io; signalName: "newData" }
+
+    function payload(fields) {
+        const f = fields || {};
+        const session = [
+            f.sid || "ses_1", f.project || "proj", f.cwd || "/home/user/proj",
+            f.state || "working", f.reason || "", f.activity || "modello",
+            f.cost24 || 0, f.cost7 || 0, f.firstAt || 0,
+            (f.models || []).join(","),
+        ].join("|");
+        return JSON.stringify({
+            state: f.state || "working", sessions: session, timing: "10|5|1", ts: f.ts || 0,
+        });
+    }
+
+    function test_paths_and_helpers() {
+        const p = Tray.trayPaths("/home/user", {});
+        compare(p.stateFile, "/tmp/opencode-tray-state.json");
+        compare(p.settingsFile, "/home/user/.config/opencode-tray/settings.json");
+        compare(p.autostartFile, "/home/user/.config/autostart/opencode-tray.desktop");
+
+        const q = Tray.trayPaths("/home/user", {
+            OPENCODE_TRAY_STATE_FILE: "/tmp/s.json",
+            OPENCODE_TRAY_CONFIG_DIR: "/tmp/conf",
+        });
+        compare(q.stateFile, "/tmp/s.json");
+        compare(q.totalsFile, "/tmp/conf/cost-totals.json");
+
+        compare(Tray.fileUrlToPath("file:///home/user/a%20b"), "/home/user/a b");
+        compare(Tray.shellQuote("a'b"), "'a'\\''b'");
+    }
+
+    function test_autostart_text() {
+        const text = Tray.autostartText("/opt/my dir/opencode-tray-listener.py");
+        verify(text.indexOf("[Desktop Entry]") === 0);
+        verify(text.indexOf("python3 '/opt/my dir/opencode-tray-listener.py'") !== -1);
+        verify(text.indexOf("Exec=bash -c") !== -1);
+    }
+
+    function test_file_commands_roundtrip() {
+        const file = "/tmp/opencode-tray-qml-test.txt";
+        const content = "riga 1\nit's \"quoted\" àèì\n{ \"a\": 1 }";
+        io.run(Tray.writeCommand(file, content));
+        ioSpy.wait(3000);
+
+        let readBack = null;
+        io.run(Tray.readCommand(file), function (text) { readBack = text; });
+        tryVerify(function () { return readBack !== null; }, 3000);
+        compare(readBack, content);
+
+        io.run(Tray.removeCommand(file));
+        ioSpy.wait(3000);
+        let gone = null;
+        io.run(Tray.readCommand(file), function (text) { gone = text; });
+        tryVerify(function () { return gone !== null; }, 3000);
+        compare(gone, "");
+    }
+
+    function test_view_and_freshness() {
+        let now = 1000000;
+        const controller = new Tray.TrayController({
+            homeDir: "/home/user",
+            now: function () { return now; },
+        });
+        controller.loadSettingsText(JSON.stringify({ heartbeatTimeoutSec: 25 }));
+
+        const models = ["opencode|minimax-m3|minimax-m3|1000|200|0|0|0|1"];
+        const out = controller.applyStateText(payload({ ts: now - 1000, models: models }));
+        compare(out.view.state, "working");
+        compare(out.view.icon, "icon-working");
+        compare(out.view.statusLine, "stato: verde, sta lavorando - 1 istanze opencode");
+        compare(out.view.costLine, "opencode: ca. 1.00 $");
+        compare(out.view.timeLine, "tempo: thinking 62% - comando 31% - edit 6%");
+        compare(out.view.instances.length, 1);
+        compare(out.view.instances[0], "proj - sta lavorando (modello)");
+        verify(out.changed);
+
+        // opencode closed: the file is still there but its timestamp is old
+        now += 26000;
+        const stale = controller.applyStateText(payload({ ts: now - 26000, models: models }));
+        compare(stale.view.state, "idle");
+        compare(stale.view.icon, "icon-idle");
+    }
+
+    function test_shell_state_beats_working() {
+        let now = 4000000;
+        const controller = new Tray.TrayController({
+            homeDir: "/home/user",
+            now: function () { return now; },
+        });
+        const working = "s1|proj|/home/user/proj|working||modello|0|0|0|";
+        const shell = "s2|other|/home/user/other|shell||shell|0|0|0|";
+        const text = JSON.stringify({
+            state: "shell", sessions: working + "\n" + shell, timing: "100|0|0", ts: now,
+        });
+        const out = controller.applyStateText(text);
+        compare(out.view.state, "shell");
+        compare(out.view.icon, "icon-shell");
+        compare(out.view.statusLine, "stato: viola, shell/subagent in esecuzione - 2 istanze opencode");
+        verify(out.view.instances.join("\n").indexOf("shell/subagent in esecuzione") !== -1);
+        compare(Tray.iconForState("shell"), "icon-shell");
+    }
+
+    function test_repeated_payload_not_double_counted() {
+        let now = 2000000;
+        const controller = new Tray.TrayController({
+            homeDir: "/home/user",
+            now: function () { return now; },
+        });
+        const models = ["opencode|minimax-m3|minimax-m3|100|0|0|0|0|1"];
+        controller.applyStateText(payload({ ts: now, models: models }));
+        compare(controller.view().costLine, "opencode: ca. 1.00 $");
+        controller.applyStateText(payload({ ts: now, models: models }));
+        compare(controller.view().costLine, "opencode: ca. 1.00 $");
+
+        const bigger = ["opencode|minimax-m3|minimax-m3|150|0|0|0|0|1.5"];
+        controller.applyStateText(payload({ ts: now, models: bigger }));
+        compare(controller.view().costLine, "opencode: ca. 1.50 $");
+    }
+
+    function test_reset_and_persistence() {
+        let now = 3000000;
+        const controller = new Tray.TrayController({
+            homeDir: "/home/user",
+            now: function () { return now; },
+        });
+        const models = ["opencode|minimax-m3|minimax-m3|150|0|0|0|0|1.5"];
+        controller.applyStateText(payload({ ts: now, models: models }));
+
+        const totals = controller.totalsTextIfChanged();
+        verify(totals !== null);
+        compare(controller.totalsTextIfChanged(), null); // nothing new
+
+        const reset = controller.resetCosts();
+        compare(reset.view.costLine, "opencode: ca. 0.00 $");
+        verify(reset.basesText.indexOf("resetAt") !== -1);
+
+        const bigger = ["opencode|minimax-m3|minimax-m3|200|0|0|0|0|2.0"];
+        controller.applyStateText(payload({ ts: now, models: bigger }));
+        compare(controller.view().costLine, "opencode: ca. 0.500 $");
+    }
+
+    function test_settings_option() {
+        const controller = new Tray.TrayController({ homeDir: "/home/user" });
+        controller.loadSettingsText(JSON.stringify({ port: 47111, balloon: false }));
+        compare(controller.settings.port, 47111);
+
+        const out = controller.setOption("balloon", true);
+        const saved = JSON.parse(out.settingsText);
+        compare(saved.balloon, true);
+        compare(saved.port, 47111); // other keys preserved
+        compare(out.autostart, null);
+
+        const auto = controller.setOption("startWithSession", true);
+        compare(auto.autostart, true);
+        compare(controller.settings.startWithSession, true);
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.opencode.tray",
+    "Name": "OpenCode Tray",
+    "Description": "Indicatore stato e costi di opencode: icona colorata nel pannello, menu con stato, costi e progetti.",
+    "Icon": "dialog-information",
+    "Category": "System Information",
+    "License": "MIT",
+    "Version": "1.0"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0",
+  "X-Plasma-MainScript": "ui/main.qml",
+  "X-Plasma-NotificationArea": "true",
+  "X-Plasma-NotificationAreaCategory": "Application"
+}
