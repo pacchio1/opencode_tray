@@ -60,6 +60,7 @@ Left-click the icon for the menu:
 | `OpenCode instances (N)` | live non-idle projects only; per-project cost is in Cost info |
 | `Reset cost count` | restart cost counting from zero |
 | `Cost info` | window: cost per project/model, today/7-day totals, weekly/monthly projection |
+| `Tier modelli: …` | toggles OpenCode routing between free OpenCode (`opencode`) and OpenRouter (`openrouter`), via `~/.config/opencode/routing/active`; disabled if the routing layout is missing |
 | `Notification popup` / `Warning sound` / `Blinking icon` | off by default |
 | `Start with Windows/session` | toggle autostart |
 | `Open … config` | opens config/install folders |

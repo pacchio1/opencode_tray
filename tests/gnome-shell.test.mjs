@@ -54,6 +54,7 @@ async function loadExtension(t, settings = {}) {
   process.env.OPENCODE_TRAY_CONFIG_DIR = configDir;
 
   GLib.clearTimeouts();
+  GLib.clearSpawned();
   Main.notifications.length = 0;
   for (const box of [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox]) {
     box.children = [];
@@ -236,4 +237,40 @@ test("panel position is applied at enable and can be changed live", async (t) =>
   assert.equal(Main.panel._rightBox.children[0], indicator);
   assert.equal(indicator._posItems.left.ornament, 1); // CHECK
   assert.equal(indicator._posItems.right.ornament, 0); // NONE
+});
+
+test("routing tier switch reads the active symlink and toggles free <-> OpenRouter", async (t) => {
+  const { indicator, home } = await loadExtension(t);
+  const routing = path.join(home, ".config", "opencode", "routing");
+
+  // no routing layout: menu reports unconfigured and toggling does nothing
+  assert.equal(indicator._tierItem.label.text, "Tier modelli: non configurato");
+  indicator._tierItem.toggle(true);
+  assert.equal(GLib.spawned.length, 0);
+
+  fs.mkdirSync(path.join(routing, "opencode"), { recursive: true });
+  fs.mkdirSync(path.join(routing, "openrouter"), { recursive: true });
+  fs.symlinkSync("opencode", path.join(routing, "active"));
+  GLib.runTimeouts();
+  assert.equal(indicator._tierItem.label.text, "Tier modelli: free OpenCode");
+  assert.equal(indicator._tierItem.state, true);
+
+  // switching off asks for OpenRouter through oc-tier (or the symlink fallback)
+  indicator._tierItem.toggle(false);
+  assert.equal(GLib.spawned.length, 1);
+  assert.match(GLib.spawned[0], /oc-tier/);
+  assert.match(GLib.spawned[0], /openrouter/);
+
+  // oc-tier updated the symlink; next poll reflects it
+  fs.unlinkSync(path.join(routing, "active"));
+  fs.symlinkSync("openrouter", path.join(routing, "active"));
+  GLib.runTimeouts();
+  assert.equal(indicator._tierItem.label.text, "Tier modelli: OpenRouter");
+  assert.equal(indicator._tierItem.state, false);
+
+  indicator._tierItem.toggle(true);
+  assert.equal(GLib.spawned.length, 2);
+  assert.match(GLib.spawned[1], /oc-tier/);
+  assert.match(GLib.spawned[1], /opencode/);
+  assert.doesNotMatch(GLib.spawned[1], /openrouter/);
 });

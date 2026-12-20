@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const FileCreateFlags = { NONE: 0, REPLACE_DESTINATION: 1 };
-export const FileQueryInfoFlags = { NONE: 0 };
+export const FileQueryInfoFlags = { NONE: 0, NOFOLLOW_SYMLINKS: 1 };
 
 function fileObject(p) {
   return {
@@ -35,12 +35,28 @@ function fileObject(p) {
     delete() {
       fs.unlinkSync(p);
     },
-    query_info() {
+    query_info(attributes) {
+      if (String(attributes || "").indexOf("symlink-target") !== -1) {
+        let target = "";
+        try {
+          target = fs.readlinkSync(p);
+        } catch {
+          // not a symlink
+        }
+        return {
+          get_symlink_target() {
+            return target;
+          },
+        };
+      }
       const stat = fs.statSync(p);
       return {
         get_attribute_uint64(name) {
           if (name === "time::modified") return Math.floor(stat.mtimeMs / 1000);
           return 0;
+        },
+        get_symlink_target() {
+          return "";
         },
       };
     },

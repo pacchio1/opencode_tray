@@ -21,8 +21,15 @@ export function source_remove(id) {
   timeouts.delete(id);
 }
 
-export function spawn_command_line_async(_command) {
+export const spawned = [];
+
+export function spawn_command_line_async(command) {
+  spawned.push(String(command));
   return true;
+}
+
+export function clearSpawned() {
+  spawned.length = 0;
 }
 
 // Runs every registered timeout once, like a shell main loop iteration.
@@ -45,6 +52,8 @@ export default {
   timeout_add_seconds,
   source_remove,
   spawn_command_line_async,
+  spawned,
+  clearSpawned,
   runTimeouts,
   clearTimeouts,
   PRIORITY_DEFAULT,

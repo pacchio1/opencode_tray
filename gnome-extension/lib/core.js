@@ -44,6 +44,36 @@ export const SEVERITY = Object.freeze({
   quota: 4,
 });
 
+// ------------------------------------------------------------ routing tier
+
+// OpenCode routing tier set by the symlink ~/.config/opencode/routing/active.
+// "opencode" = free models (-free), "openrouter" = user's OpenRouter models.
+export const TIER_FREE = "opencode";
+export const TIER_OPENROUTER = "openrouter";
+
+// Accepts the raw readlink output (absolute or relative target) and returns
+// the known tier name, or "" when the link is missing/unrelated.
+export function tierFromLink(text) {
+  const clean = String(text || "").trim().replace(/\/+$/, "");
+  if (!clean) return "";
+  const part = clean.substring(clean.lastIndexOf("/") + 1);
+  return part === TIER_FREE || part === TIER_OPENROUTER ? part : "";
+}
+
+export function nextTier(tier) {
+  const current = tierFromLink(tier);
+  if (current === TIER_FREE) return TIER_OPENROUTER;
+  if (current === TIER_OPENROUTER) return TIER_FREE;
+  return "";
+}
+
+export function tierLabel(tier) {
+  const current = tierFromLink(tier);
+  if (current === TIER_FREE) return "free OpenCode";
+  if (current === TIER_OPENROUTER) return "OpenRouter";
+  return "non configurato";
+}
+
 // ---------------------------------------------------------------- states
 
 export function normalizeState(value) {

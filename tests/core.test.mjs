@@ -412,3 +412,17 @@ test("state labels use the same wording as the Windows menu", () => {
   assert.equal(Core.stateLabel("quota"), "rossa, crediti esauriti");
   assert.equal(Core.stateLabelShort("attention"), "in attesa");
 });
+
+test("routing tier helpers normalize the active symlink target", () => {
+  assert.equal(Core.tierFromLink("opencode\n"), "opencode");
+  assert.equal(Core.tierFromLink("/home/user/.config/opencode/routing/openrouter"), "openrouter");
+  assert.equal(Core.tierFromLink("opencode/"), "opencode");
+  assert.equal(Core.tierFromLink(""), "");
+  assert.equal(Core.tierFromLink("other"), "");
+  assert.equal(Core.nextTier("opencode"), "openrouter");
+  assert.equal(Core.nextTier("openrouter"), "opencode");
+  assert.equal(Core.nextTier(""), "");
+  assert.equal(Core.tierLabel("opencode"), "free OpenCode");
+  assert.equal(Core.tierLabel("openrouter"), "OpenRouter");
+  assert.equal(Core.tierLabel(""), "non configurato");
+});

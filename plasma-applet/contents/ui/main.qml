@@ -30,6 +30,9 @@ PlasmoidItem {
     property bool sound: false
     property bool flash: false
     property bool autostart: false
+    property string tier: ""
+    property string tierLabel: "non configurato"
+    property bool tierAvailable: false
 
     // ---- runtime ----
     property string home: ""
@@ -60,9 +63,13 @@ PlasmoidItem {
         sound: root.sound
         flash: root.flash
         autostart: root.autostart
+        tier: root.tier
+        tierLabel: root.tierLabel
+        tierAvailable: root.tierAvailable
 
         onResetRequested: root.resetCosts()
         onInfoRequested: root.infoCosts()
+        onTierToggleRequested: function (freeTier) { root.toggleTier(freeTier); }
         onOptionChanged: function (key, value) { root.setOption(key, value); }
         onOpenFolderRequested: function (which) { root.openFolder(which); }
         onExitRequested: root.exitApplet()
@@ -120,6 +127,7 @@ PlasmoidItem {
     function initAfterHome() {
         root.paths = Tray.trayPaths(root.home, ({}));
         root.controller = new Tray.TrayController({ homeDir: root.home, paths: root.paths });
+        root.refreshTier();
         readText(root.paths.settingsFile, function (text) {
             root.controller.loadSettingsText(text);
             root.syncSettings();
@@ -150,8 +158,31 @@ PlasmoidItem {
         root.instanceLabels = view.instances;
     }
 
+    // Routing tier (free OpenCode <-> OpenRouter): symlink target under
+    // ~/.config/opencode/routing/active. Refreshed on init and every poll so
+    // a switch made from the terminal (oc-tier) is reflected too.
+    function refreshTier() {
+        if (!root.controller) return;
+        io.run(root.controller.tierReadCommand(), function (text) {
+            root.controller.applyTierText(text);
+            root.tier = root.controller.tier;
+            root.tierLabel = root.controller.tierLabel();
+            root.tierAvailable = root.controller.tierConfigured();
+        });
+    }
+
+    function toggleTier(freeTier) {
+        if (!root.controller || !root.controller.tierConfigured()) return;
+        if (root.controller.tier === "opencode" && freeTier) return;
+        if (root.controller.tier === "openrouter" && !freeTier) return;
+        io.run(root.controller.tierToggleCommand(), function () {
+            root.refreshTier();
+        });
+    }
+
     function poll() {
         if (!root.controller) return;
+        root.refreshTier();
         readText(root.paths.stateFile, function (text) {
             const out = root.controller.applyStateText(text);
             root.refreshView(out.view);

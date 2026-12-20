@@ -27,9 +27,13 @@ PlasmaExtras.Representation {
     property bool sound
     property bool flash
     property bool autostart
+    property string tier
+    property string tierLabel
+    property bool tierAvailable
 
     signal resetRequested()
     signal infoRequested()
+    signal tierToggleRequested(bool freeTier)
     signal optionChanged(string key, bool value)
     signal openFolderRequested(string which)
     signal exitRequested()
@@ -128,6 +132,14 @@ PlasmaExtras.Representation {
         }
 
         // --- options (same switches as the other trays) ---
+        // Routing tier: checked = free OpenCode tier, unchecked = OpenRouter.
+        PlasmaComponents3.Switch {
+            Layout.fillWidth: true
+            text: "Tier modelli: " + full.tierLabel
+            checked: full.tier === "opencode"
+            enabled: full.tierAvailable
+            onToggled: full.tierToggleRequested(checked)
+        }
         PlasmaComponents3.Switch {
             text: "Popup di notifica"
             checked: full.balloon

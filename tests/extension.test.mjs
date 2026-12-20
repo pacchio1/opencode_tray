@@ -43,6 +43,7 @@ test("extension keeps the Windows menu items and the four icon states", () => {
   for (const label of [
     "Azzera conteggio costi",
     "Info costi (modello - token)",
+    "Tier modelli",
     "Popup di notifica",
     "Suono di avviso",
     "Avvia con la sessione",

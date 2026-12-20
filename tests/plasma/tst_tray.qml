@@ -196,4 +196,89 @@ TestCase {
         compare(auto.autostart, true);
         compare(controller.settings.startWithSession, true);
     }
+
+    function test_tier_helpers_and_commands() {
+        const p = Tray.trayPaths("/home/user", {});
+        compare(p.routingDir, "/home/user/.config/opencode/routing");
+        compare(p.activeTierLink, "/home/user/.config/opencode/routing/active");
+        compare(p.ocTierScript, "/home/user/.local/bin/oc-tier");
+
+        const controller = new Tray.TrayController({ homeDir: "/home/user", paths: p });
+        compare(controller.tier, "");
+        compare(controller.tierConfigured(), false);
+        compare(controller.tierLabel(), "non configurato");
+        compare(controller.tierToggleCommand(), "true");
+
+        controller.applyTierText("/home/user/.config/opencode/routing/opencode\n");
+        compare(controller.tier, "opencode");
+        compare(controller.tierConfigured(), true);
+        compare(controller.tierLabel(), "free OpenCode");
+        let cmd = controller.tierToggleCommand();
+        verify(cmd.indexOf("/home/user/.local/bin/oc-tier") !== -1);
+        verify(cmd.indexOf("'openrouter'") !== -1);
+        verify(cmd.indexOf("ln -sfn") !== -1);
+        verify(cmd.indexOf("opencode reload") !== -1);
+
+        controller.applyTierText("openrouter");
+        compare(controller.tierLabel(), "OpenRouter");
+        cmd = controller.tierToggleCommand();
+        verify(cmd.indexOf("'opencode'") !== -1);
+    }
+
+    function test_tier_toggle_executes_oc_tier_and_flips_symlink() {
+        const home = "/tmp/opencode-tray-tier-test";
+        const setup = "rm -rf " + home + " && mkdir -p " +
+            home + "/.config/opencode/routing/opencode " +
+            home + "/.config/opencode/routing/openrouter " +
+            home + "/.local/bin && ln -s opencode " +
+            home + "/.config/opencode/routing/active";
+        let ready = false;
+        io.run(setup, function () { ready = true; });
+        tryVerify(function () { return ready; }, 3000);
+
+        const script = "#!/bin/sh\nprintf '%s' \"$1\" > " + home + "/called\n" +
+            "ln -sfn \"$1\" " + home + "/.config/opencode/routing/active\n";
+        let written = false;
+        io.run(Tray.writeCommand(home + "/.local/bin/oc-tier", script), function () { written = true; });
+        tryVerify(function () { return written; }, 3000);
+        let executable = false;
+        io.run("chmod +x " + home + "/.local/bin/oc-tier", function () { executable = true; });
+        tryVerify(function () { return executable; }, 3000);
+
+        const controller = new Tray.TrayController({
+            homeDir: home,
+            paths: Tray.trayPaths(home, {}),
+        });
+        let link = null;
+        io.run(controller.tierReadCommand(), function (text) { link = text; });
+        tryVerify(function () { return link !== null; }, 3000);
+        controller.applyTierText(link);
+        compare(controller.tier, "opencode");
+        compare(controller.tierLabel(), "free OpenCode");
+
+        let toggled = false;
+        io.run(controller.tierToggleCommand(), function () { toggled = true; });
+        tryVerify(function () { return toggled; }, 3000);
+        let called = null;
+        io.run(Tray.readCommand(home + "/called"), function (text) { called = text; });
+        tryVerify(function () { return called !== null; }, 3000);
+        compare(called, "openrouter");
+
+        let target = null;
+        io.run(controller.tierReadCommand(), function (text) { target = text; });
+        tryVerify(function () { return target !== null; }, 3000);
+        controller.applyTierText(target);
+        compare(controller.tier, "openrouter");
+        compare(controller.tierLabel(), "OpenRouter");
+
+        let toggledBack = false;
+        io.run(controller.tierToggleCommand(), function () { toggledBack = true; });
+        tryVerify(function () { return toggledBack; }, 3000);
+        let calledBack = null;
+        io.run(Tray.readCommand(home + "/called"), function (text) { calledBack = text; });
+        tryVerify(function () { return calledBack !== null; }, 3000);
+        compare(calledBack, "opencode");
+
+        io.run("rm -rf " + home);
+    }
 }

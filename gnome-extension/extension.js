@@ -129,6 +129,54 @@ function appendLog(message) {
     }
 }
 
+// --- OpenCode routing tier (free OpenCode <-> OpenRouter) ---
+// Reads ~/.config/opencode/routing/active (symlink to "opencode" or
+// "openrouter", as maintained by oc-tier). Empty when not configured.
+function routingPaths() {
+    const home = GLib.get_home_dir();
+    const routingDir = home + '/.config/opencode/routing';
+    return {
+        routingDir,
+        activeLink: routingDir + '/active',
+        ocTierScript: home + '/.local/bin/oc-tier',
+    };
+}
+
+function readTier() {
+    try {
+        const file = Gio.File.new_for_path(routingPaths().activeLink);
+        if (!file.query_exists(null)) return '';
+        const info = file.query_info('standard::symlink-target',
+            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+        return Core.tierFromLink(info.get_symlink_target());
+    } catch (_e) {
+        return '';
+    }
+}
+
+function toggleTier(current) {
+    const next = Core.nextTier(current);
+    if (!next) return;
+    const paths = routingPaths();
+    const nextDir = paths.routingDir + '/' + next;
+    if (!Gio.File.new_for_path(nextDir).query_exists(null)) {
+        appendLog(`tier modelli: manca ${nextDir}`);
+        return;
+    }
+    const inner = [
+        `[ -d ${shellQuote(nextDir)} ] || exit 1;`,
+        `if [ -x ${shellQuote(paths.ocTierScript)} ]; then ${shellQuote(paths.ocTierScript)} ${shellQuote(next)};`,
+        `else ln -sfn ${shellQuote(next)} ${shellQuote(paths.activeLink)} &&`,
+        `(command -v opencode >/dev/null 2>&1 && opencode reload || true); fi`,
+    ].join(' ');
+    try {
+        GLib.spawn_command_line_async(`bash -c ${shellQuote(inner)}`);
+        appendLog(`tier modelli -> ${next}`);
+    } catch (e) {
+        logError('toggle tier', e);
+    }
+}
+
 // Osservabilità (Fase 2): ogni eccezione non gestita finisce nel log con lo
 // stack trace. Le ripetizioni consecutive identiche non riempiono il log
 // (il polling gira ogni 2 s).
@@ -179,6 +227,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
         this._state = 'idle';
         this._reason = '';
+        this._tier = readTier();
         this._model = new Core.TrayModel({homeDir: GLib.get_home_dir()});
         // bases first, then totals: same order as the Windows startup
         const bases = readJson(BASE_FILE);
@@ -236,6 +285,15 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         this._refreshPosition();
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        // Routing tier switch: ON = free OpenCode tier, OFF = OpenRouter.
+        this._tierItem = new PopupMenu.PopupSwitchMenuItem(
+            `Tier modelli: ${Core.tierLabel(this._tier)}`,
+            this._tier === Core.TIER_FREE);
+        this._tierItem.connect('toggled', (_i, v) => {
+            if ((this._tier === Core.TIER_FREE) !== !!v) this._toggleTier();
+        });
+        this.menu.addMenuItem(this._tierItem);
 
         this._balloonItem = new PopupMenu.PopupSwitchMenuItem(
             'Popup di notifica', !!this._settings.balloon);
@@ -323,6 +381,11 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         if (key === 'startWithSession') this._syncAutostart(!!value);
     }
 
+    _toggleTier() {
+        if (this._tier !== Core.TIER_FREE && this._tier !== Core.TIER_OPENROUTER) return;
+        toggleTier(this._tier);
+    }
+
     // Same meaning as the Windows Startup shortcut: presence of the .desktop
     // file starts the listener with the session.
     _syncAutostart(on) {
@@ -377,6 +440,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
     _poll() {
         this._settings = Core.parseSettings(readJson(SETTINGS_FILE) || {});
+        this._tier = readTier();
         const st = readStateFile();
         if (st) {
             const d = Core.readStatePayload(st.data);
@@ -459,6 +523,8 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
     _refreshMenu() {
         // like Windows RefreshMenu: the switches follow the settings file
+        this._tierItem.label.text = `Tier modelli: ${Core.tierLabel(this._tier)}`;
+        this._syncSwitch(this._tierItem, this._tier === Core.TIER_FREE);
         this._syncSwitch(this._balloonItem, this._settings.balloon);
         this._syncSwitch(this._soundItem, this._settings.sound);
         this._syncSwitch(this._flashItem, this._settings.flash);

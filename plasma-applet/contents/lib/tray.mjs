@@ -29,6 +29,8 @@ export function trayPaths(home, env) {
   const e = env || {};
   const h = String(home || "").replace(/\/+$/, "");
   const configDir = e.OPENCODE_TRAY_CONFIG_DIR || h + "/.config/opencode-tray";
+  const opencodeConfigDir = h + "/.config/opencode";
+  const routingDir = opencodeConfigDir + "/routing";
   return {
     home: h,
     stateFile: e.OPENCODE_TRAY_STATE_FILE || "/tmp/opencode-tray-state.json",
@@ -39,7 +41,10 @@ export function trayPaths(home, env) {
     reportFile: configDir + "/cost-report.txt",
     logFile: configDir + "/tray.log",
     autostartFile: h + "/.config/autostart/opencode-tray.desktop",
-    opencodeConfigDir: h + "/.config/opencode",
+    opencodeConfigDir: opencodeConfigDir,
+    routingDir: routingDir,
+    activeTierLink: routingDir + "/active",
+    ocTierScript: h + "/.local/bin/oc-tier",
   };
 }
 
@@ -50,6 +55,27 @@ export function readCommand(path) {
 
 export function writeCommand(path, text) {
   return "bash -c " + shellQuote("printf %s " + shellQuote(text) + " > " + shellQuote(path));
+}
+
+// Reads the tier symlink: stdout is the raw link target (empty if missing).
+export function readTierCommand(activeTierLink) {
+  return "bash -c " + shellQuote("readlink " + shellQuote(activeTierLink) + " 2>/dev/null || true");
+}
+
+// Switches the OpenCode routing tier: free OpenCode <-> OpenRouter.
+// Uses ~/.local/bin/oc-tier (symlink + opencode reload) when executable;
+// otherwise flips the symlink itself and calls `opencode reload`.
+export function toggleTierCommand(paths, currentTier) {
+  const next = Core.nextTier(currentTier);
+  if (!next) return "true";
+  const nextDir = paths.routingDir + "/" + next;
+  const inner = [
+    `[ -d ${shellQuote(nextDir)} ] || exit 1;`,
+    `if [ -x ${shellQuote(paths.ocTierScript)} ]; then ${shellQuote(paths.ocTierScript)} ${shellQuote(next)};`,
+    `else ln -sfn ${shellQuote(next)} ${shellQuote(paths.activeTierLink)} &&`,
+    `(command -v opencode >/dev/null 2>&1 && opencode reload || true); fi`,
+  ].join(" ");
+  return "bash -c " + shellQuote(inner);
 }
 
 export function removeCommand(path) {
@@ -85,12 +111,14 @@ export class TrayController {
   constructor(options) {
     const o = options || {};
     this.paths = o.paths || trayPaths(o.homeDir || "", {});
+    this.homeDir = o.homeDir || "";
     this.now = typeof o.now === "function" ? o.now : () => Date.now();
     this.model = new Core.TrayModel({ homeDir: o.homeDir || "" });
     this.settings = Core.parseSettings({});
     this.rawSettings = {};
     this.aggregate = { state: "idle", reason: "" };
     this.savedTotals = "";
+    this.tier = "";
   }
 
   parseJson(text) {
@@ -99,6 +127,28 @@ export class TrayController {
     } catch (e) {
       return null;
     }
+  }
+
+  // Routing tier from the active symlink raw text (free OpenCode <-> OpenRouter).
+  applyTierText(text) {
+    this.tier = Core.tierFromLink(text);
+    return this.tier;
+  }
+
+  tierConfigured() {
+    return this.tier === Core.TIER_FREE || this.tier === Core.TIER_OPENROUTER;
+  }
+
+  tierLabel() {
+    return Core.tierLabel(this.tier);
+  }
+
+  tierReadCommand() {
+    return readTierCommand(this.paths.activeTierLink);
+  }
+
+  tierToggleCommand() {
+    return toggleTierCommand(this.paths, this.tier);
   }
 
   loadSettingsText(text) {
