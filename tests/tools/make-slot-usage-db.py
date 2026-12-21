@@ -35,7 +35,7 @@ SLOTS = ("coding", "coding-fast", "coding-hard", "review", "review-final", "sear
 ACTIVE = {
     "opencode": {
         "coding": "opencode/hy4-flash-free",
-        "coding-fast": "opencode/minimax-m3.1-flash-free",
+        "coding-fast": "opencode/muse-ember-1.1-free",
         "coding-hard": "opencode/deepseek-v4.1-flash-free",
         "review": "opencode/deepseek-v4.1-flash-free",
         "review-final": "opencode/hy4-flash-free",
@@ -105,10 +105,15 @@ def main(dest):
     con.execute(
         "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER,"
         " time_created INTEGER, time_updated INTEGER, data TEXT)")
-    con.execute("CREATE TABLE session_v2 (id TEXT, agent TEXT)")
-    for sid, agent in (("ses-1", "build"), ("ses-2", "review"),
-                       ("ses-3", "plan"), ("ses-4", "unknown-agent")):
-        con.execute("INSERT INTO session_v2 VALUES (?,?)", (sid, agent))
+    con.execute("CREATE TABLE session_v2 (id TEXT, agent TEXT, model TEXT)")
+    for sid, agent, model in (
+        ("ses-1", "build", {"providerID": "opencode", "id": "hy4-flash-free"}),
+        ("ses-2", "review", {"providerID": "openrouter", "id": "deepseek/deepseek-v4.1-flash-1214"}),
+        ("ses-3", "plan", {"providerID": "opencode", "id": "hy4-flash-free"}),
+        ("ses-4", "unknown-agent", {"providerID": "opencode", "id": "hy4-flash-free"}),
+    ):
+        con.execute("INSERT INTO session_v2 VALUES (?,?,?)",
+                    (sid, agent, json.dumps(model)))
     for index, (agent, provider, model, tokens) in enumerate(MESSAGES):
         payload = {
             "agent": agent,

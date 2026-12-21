@@ -30,6 +30,13 @@ Apertura **sola lettura** (`file:...?mode=ro`, `busy_timeout=2000`), mai scrittu
   la stessa forma del contenuto dei file slot.
 - Bucket: `search` = slot `search`; `coding` = `coding` + `coding-fast` +
   `coding-hard`; `review` = `review` + `review-final`.
+- Attribuzione: si guarda prima il **modello realmente usato** (`tier` +
+  `model.id`) confrontato con i modelli configurati negli slot dei due tier in
+  `routing/`; se il modello compare solo in slot di un solo bucket vince quel
+  bucket (es. `opencode/hy4-flash-free` -> `search`, anche se l'agente è
+  `build`). Se il modello non è configurato (storico) o compare in più bucket
+  (es. `deepseek-v4.1-flash-free` in `coding-hard` e `review`) si ricade
+  sullo slot dell'agente. Gli agenti non mappati restano esclusi.
 - Percentuale bucket = token bucket / token attribuiti totali (interi, somma
   100 ± 1; quota > 0 arrotondata a 0 resa come `<1%` da `Core.pct`).
 - Percentuale modello = token modello / token del bucket.
@@ -40,7 +47,9 @@ Apertura **sola lettura** (`file:...?mode=ro`, `busy_timeout=2000`), mai scrittu
 Lettura di `~/.config/opencode/opencode.jsonc`: per ogni agente si prende la
 riga `"model": "{file:routing/active/<slot>}"` associata al blocco
 `"<agente>": {`. Nessuna mappa hardcoded; se il file manca si usa la mappa di
-fallback e lo si registra nel log (`agent-slot: config mancante`).
+fallback e lo si registra nel log (`agent-slot: config mancante`). Questa
+mappa decide solo quando il modello realmente usato non identifica un bucket
+unico (vedi sopra).
 
 ## Formato dell'helper
 
@@ -78,9 +87,10 @@ saltato con `--no-reload`.
 ## Bucket corrente nelle Istanze opencode
 
 Per sapere cosa sta facendo ogni istanza, lo stesso `report` legge (sola
-lettura, stessa connessione) anche `session_v2(id, agent)`: per ogni sessione
-l'agente viene mappato allo slot con la mappa derivata da `opencode.jsonc` e
-poi al bucket (`search`, `coding`, `review`). La tabella mancante o
+lettura, stessa connessione) anche `session_v2`: per ogni sessione usa la
+stessa regola modello -> slot/bucket (dal campo `model`, se presente; le
+tabelle senza colonna `model` ricadono sull'agente), altrimenti l'agente
+mappato con la mappa derivata da `opencode.jsonc`. La tabella mancante o
 illeggibile non è un errore: `sessions` resta vuoto. La mappa finisce nel JSON
 cache (`A|sid|agent|slot|bucket` nelle righe di `report`).
 

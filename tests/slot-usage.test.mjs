@@ -79,6 +79,32 @@ test("report: 60/35/5 bucket shares, top-2 per tier and active slots", { skip: !
   assert.deepEqual(fromLines.sessions, fromJson.sessions);
 });
 
+test("actual model wins over the agent when routing maps it to one bucket", { skip: !hasPython }, () => {
+  const f = fixture();
+  // Make opencode/hy4-flash-free unique to search (it is also in coding and
+  // review-final in the default fixture, where the agent decides).
+  fs.writeFileSync(path.join(f.routing, "opencode", "coding"), "opencode/mimo-v2.6-flash-free\n");
+  fs.writeFileSync(path.join(f.routing, "opencode", "review-final"), "opencode/subq-savant-1.4-free\n");
+  const res = runHelper([
+    "report", "--db", f.db, "--config", f.config, "--routing", f.routing, "--out", f.out,
+  ]);
+  assert.equal(res.status, 0, res.stderr);
+  // build+hy4 (420) moves from coding to search; coding keeps only build+mimo (280)
+  assert.ok(res.stdout.includes("B|search|1620|81"));
+  assert.ok(res.stdout.includes("B|coding|280|14"));
+  assert.ok(res.stdout.includes("B|review|100|5"));
+  assert.ok(res.stdout.includes("M|search|search|opencode|opencode/hy4-flash-free|1020|63"));
+  assert.ok(!res.stdout.includes("M|coding|coding|opencode|opencode/hy4-flash-free"));
+  // the same rule applies to the live session bucket (session_v2.model)
+  assert.ok(res.stdout.includes("A|ses-1|build|search|search"));
+  assert.ok(res.stdout.includes("A|ses-2|review|review|review"));
+  assert.ok(res.stdout.includes("A|ses-3|plan|search|search"));
+  assert.ok(res.stdout.includes("A|ses-4|unknown-agent||"));
+  assert.ok(res.stdout.includes("O|unknown-agent|999"));
+  const json = JSON.parse(fs.readFileSync(f.out, "utf8"));
+  assert.equal(json.sessions["ses-1"].bucket, "search");
+});
+
 test("agent -> slot mapping is derived from opencode.jsonc, not hardcoded", { skip: !hasPython }, () => {
   const f = fixture();
   const text = fs.readFileSync(f.config, "utf8");

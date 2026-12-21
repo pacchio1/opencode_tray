@@ -63,8 +63,13 @@ read-only) splits across the three routing buckets: `search/info`, `coding`
 Shell closes the parent when a nested submenu opens; that is also why cache
 updates are applied only when the menu closes.
 The agent -> slot map is derived from
-`~/.config/opencode/opencode.jsonc` (`"{file:routing/active/<slot>}"`).
-The same report reads `session_v2(id, agent)` from the DB and caches
+`~/.config/opencode/opencode.jsonc` (`"{file:routing/active/<slot>}"`) and is
+used as fallback: when the actual model of an assistant message is configured
+in slots of a single bucket in `routing/`, that bucket wins (so `hy4-flash`
+usage counts as `search/info` even if produced by `build`); models missing or
+ambiguous across buckets stay with the agent. The same rule applies to the
+session model from `session_v2`.
+The same report reads `session_v2(id, agent, model)` from the DB and caches
 `sid -> {agent, slot, bucket}`: each row of **Istanze opencode** appends the
 buckets of its live, non-idle sessions before the activity, for example
 `proj - sta lavorando (coding · modello)`. While the menu is open the instance

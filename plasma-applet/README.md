@@ -96,8 +96,9 @@ per bucket the active model per tier plus the 2 most used candidates (click =
 writes `routing/<tier>/<slot>` + `opencode reload`). It uses the shared
 `contents/scripts/slot-usage.py` staged by `tools/stage.sh` and the JSON cache
 `~/.config/opencode-tray/slot-usage.json`. The cache also carries the
-`sid -> bucket` map from `session_v2`, so the instance labels show the active
-bucket of each live session (`proj - sta lavorando (coding · modello)`).
+`sid -> {agent, slot, bucket}` map from `session_v2` (actual model first when
+it identifies a single bucket, agent fallback), so the instance labels show
+the active bucket of each live session (`proj - sta lavorando (coding · modello)`).
 
 ## Tests
 

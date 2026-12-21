@@ -2,10 +2,12 @@
 """slot-usage.py - uso dei modelli per slot di routing OpenCode.
 
 Legge lo storico locale di OpenCode (~/.local/share/opencode/opencode.db, in
-SOLA lettura) e attribuisce ogni messaggio assistant a uno slot di routing
-tramite l'agente che lo ha prodotto, ricavato da ~/.config/opencode/opencode.jsonc
-(righe `"model": "{file:routing/active/<slot>}"`). Gli slot sono raggruppati in
-tre bucket: search, coding, review.
+SOLA lettura) e attribuisce ogni messaggio assistant a uno slot di routing: se
+il modello realmente usato e' configurato in un solo bucket della routing
+vince il modello; altrimenti (modello storico/ambiguo) si usa l'agente che lo
+ha prodotto, ricavato da ~/.config/opencode/opencode.jsonc (righe
+`"model": "{file:routing/active/<slot>}"`). Gli slot sono raggruppati in tre
+bucket: search, coding, review.
 
     slot-usage.py report [--db PATH] [--config PATH] [--routing PATH]
                          [--out PATH] [--top N]
@@ -174,37 +176,107 @@ def tokens_of(entry):
             to_int(cache.get("read")) + to_int(cache.get("write")))
 
 
-def read_sessions(con, agent_slots):
-    """session_v2(id, agent) -> {sid: {agent, slot, bucket}} (tabella opzionale)."""
+def model_slot_map(active):
+    """modello normalizzato -> set di slot configurati che lo usano."""
+    index = {}
+    if not isinstance(active, dict):
+        return index
+    for tier in TIERS:
+        slots = active.get(tier) if isinstance(active.get(tier), dict) else {}
+        for slot, model in slots.items():
+            if slot not in SLOT_BUCKET:
+                continue
+            name = str(model or "").strip()
+            if name:
+                index.setdefault(name, set()).add(slot)
+    return index
+
+
+def normalize_model_ref(provider, model_id):
+    if not model_id:
+        return ""
+    return "%s/%s" % (tier_of(provider), str(model_id))
+
+
+def parse_model_json(raw):
+    if isinstance(raw, dict):
+        return raw
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def resolve_slot(agent_slot, model_name, model_slots):
+    """Slot effettivo: vince il modello se mappa su un solo bucket, altrimenti
+    si ricade sullo slot dell'agente (mappa agent -> slot da opencode.jsonc)."""
+    if not agent_slot or agent_slot not in SLOT_BUCKET:
+        return agent_slot
+    agent_bucket = SLOT_BUCKET[agent_slot]
+    candidates = (model_slots or {}).get(model_name)
+    if not candidates:
+        return agent_slot
+    by_bucket = {}
+    for slot in candidates:
+        bucket = SLOT_BUCKET.get(slot)
+        if bucket:
+            by_bucket.setdefault(bucket, []).append(slot)
+    if len(by_bucket) != 1:
+        return agent_slot
+    bucket, slots = next(iter(by_bucket.items()))
+    if bucket == agent_bucket:
+        return agent_slot
+    if bucket in slots:
+        return bucket
+    return sorted(slots)[0]
+
+
+def read_sessions(con, agent_slots, model_slots=None):
+    """session_v2(id, agent, model) -> {sid: {agent, slot, bucket}}."""
     sessions = {}
     try:
-        rows = con.execute("SELECT id, agent FROM session_v2 ORDER BY id").fetchall()
+        rows = con.execute(
+            "SELECT id, agent, model FROM session_v2 ORDER BY id").fetchall()
     except sqlite3.Error:
-        return sessions
-    for sid, agent in rows:
+        try:
+            rows = [(sid, agent, "") for sid, agent in con.execute(
+                "SELECT id, agent FROM session_v2 ORDER BY id").fetchall()]
+        except sqlite3.Error:
+            return sessions
+    for sid, agent, raw_model in rows:
         sid = str(sid or "").strip()
         if not sid:
             continue
         agent = str(agent or "").strip()
-        slot = agent_slots.get(agent, "")
+        agent_slot = agent_slots.get(agent, "")
+        model = parse_model_json(raw_model)
+        model_name = ""
+        if model:
+            model_name = normalize_model_ref(
+                model.get("providerID"), model.get("id"))
+        slot = resolve_slot(agent_slot, model_name, model_slots)
         bucket = SLOT_BUCKET.get(slot, "")
         sessions[sid] = {"agent": agent, "slot": slot, "bucket": bucket}
     return sessions
 
 
-def read_db(path, agent_slots):
+def read_db(path, agent_slots, active=None):
     """Aggrega i token per (bucket, slot, tier, modello) e per agente ignoto."""
     usage = {}
     other = {}
     if not os.path.exists(path):
         return None
+    model_slots = model_slot_map(active)
     uri = "file:%s?mode=ro" % path
     try:
         con = sqlite3.connect(uri, uri=True, timeout=2.0)
         con.execute("PRAGMA busy_timeout=2000")
         rows = con.execute(
             "SELECT data FROM session_message WHERE type='assistant'").fetchall()
-        sessions = read_sessions(con, agent_slots)
+        sessions = read_sessions(con, agent_slots, model_slots)
         con.close()
     except sqlite3.Error as exc:
         warn("DB illeggibile (%s): %s" % (path, exc))
@@ -220,13 +292,14 @@ def read_db(path, agent_slots):
         if tokens <= 0:
             continue
         agent = str(entry.get("agent") or "")
-        slot = agent_slots.get(agent)
-        if not slot or slot not in SLOT_BUCKET:
+        agent_slot = agent_slots.get(agent)
+        if not agent_slot or agent_slot not in SLOT_BUCKET:
             other[agent or "?"] = other.get(agent or "?", 0) + tokens
             continue
         model = entry.get("model") if isinstance(entry.get("model"), dict) else {}
         tier = tier_of(model.get("providerID"))
         name = "%s/%s" % (tier, str(model.get("id") or "?"))
+        slot = resolve_slot(agent_slot, name, model_slots)
         key = (SLOT_BUCKET[slot], slot, tier, name)
         usage[key] = usage.get(key, 0) + tokens
     return {"usage": usage, "other": other, "sessions": sessions}
@@ -465,7 +538,7 @@ def main(argv):
     top = max(1, min(10, args.top))
     agent_slots = load_agent_slots(args.config)
     active = read_active(args.routing)
-    db = read_db(args.db, agent_slots)
+    db = read_db(args.db, agent_slots, active)
     status = "ok" if db else "nodata"
     report = build_report(db["usage"], db["other"], active, top, db.get("sessions")) if db else None
 
