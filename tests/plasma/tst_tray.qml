@@ -324,19 +324,17 @@ TestCase {
         };
         controller.applyStateText(payload({ ts: Date.now() - 500, sid: "ses_1", activity: "modello" }));
         controller.applySlotUsageText(JSON.stringify(doc));
-        compare(controller.slotUsageSummary(), "60% search/info · 35% coding · 5% code review");
+        compare(controller.slotUsageSummary(), "60% search · 35% coding · 5% code review");
         compare(controller.view().instances[0], "proj - sta lavorando (coding · modello)");
         const buckets = controller.slotBuckets();
         compare(buckets.length, 3);
         compare(buckets[0].key, "search");
         compare(buckets[0].share, "60%");
         compare(buckets[0].activeLines[0], "free OpenCode: hy4-flash-free");
-        compare(buckets[0].choices.length, 3);
-        compare(buckets[0].choices[0].label, "free OpenCode: hy4-flash-free (50%)");
-        compare(buckets[0].choices[0].active, true);
+        compare(buckets[0].choices.length, 1);
+        compare(buckets[0].choices[0].label, "free OpenCode: minimax-m3.1-flash-free (25%)");
         compare(buckets[0].choices[0].tier, "opencode");
         compare(buckets[0].choices[0].slot, "search");
-        compare(buckets[0].choices[2].label, "OpenRouter: tencent/hy4-flash (17%)");
 
         controller.applySlotUsageText("{broken");
         compare(controller.slotUsageSummary(), "n/d");

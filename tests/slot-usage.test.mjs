@@ -69,7 +69,7 @@ test("report: 60/35/5 bucket shares, top-2 per tier and active slots", { skip: !
   const json = JSON.parse(fs.readFileSync(f.out, "utf8"));
   const fromJson = Core.readSlotUsage(json);
   const fromLines = Core.parseSlotUsageLines(res.stdout);
-  assert.equal(Core.slotUsageSummary(fromJson), "60% search/info · 35% coding · 5% code review");
+  assert.equal(Core.slotUsageSummary(fromJson), "60% search · 35% coding · 5% code review");
   assert.equal(Core.slotUsageSummary(fromLines), Core.slotUsageSummary(fromJson));
   assert.deepEqual(Core.slotBucketsView(fromJson), Core.slotBucketsView(fromLines));
   assert.equal(fromJson.sessions["ses-1"].bucket, "coding");

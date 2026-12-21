@@ -462,21 +462,21 @@ test("slot usage summary uses bucket order and <1% for tiny shares", () => {
     "S|opencode|search|opencode/hy4-flash-free",
   ].join("\n");
   const u = Core.parseSlotUsageLines(lines);
-  assert.equal(Core.slotUsageSummary(u), "100% search/info · <1% coding · <1% code review");
+  assert.equal(Core.slotUsageSummary(u), "100% search · <1% coding · <1% code review");
   const view = Core.slotBucketView(u, "search");
   assert.equal(view.share, "100%");
   assert.equal(view.rows[0].tierLabel, "free OpenCode");
   assert.equal(view.rows[0].activeLabel, "hy4-flash-free");
-  assert.equal(view.rows[0].candidates.length, 1);
-  assert.equal(view.rows[0].candidates[0].label, "hy4-flash-free");
-  assert.equal(view.rows[0].candidates[0].share, "60%");
-  assert.equal(view.rows[0].candidates[0].active, true);
+  // the active model is the plain line above, never repeated as a choice
+  assert.equal(view.rows[0].candidates.length, 0);
   assert.equal(view.rows[1].tierLabel, "OpenRouter");
   assert.equal(view.rows[1].activeLabel, "non impostato");
-  assert.deepEqual(view.choices.map((c) => c.slot), ["search"]);
+  assert.deepEqual(view.activeLines,
+    ["free OpenCode: hy4-flash-free", "OpenRouter: non impostato"]);
+  assert.deepEqual(view.choices, []);
 });
 
-test("slot usage keeps the top 2 candidates per tier and marks the active one", () => {
+test("slot usage lists the top alternatives and never repeats the active model", () => {
   const u = Core.readSlotUsage({
     status: "ok",
     total: 100,
@@ -495,19 +495,14 @@ test("slot usage keeps the top 2 candidates per tier and marks the active one", 
   });
   const view = Core.slotBucketsView(u).find((b) => b.key === "search");
   const free = view.rows[0];
-  assert.deepEqual(free.candidates.map((c) => c.model), ["opencode/b", "opencode/c"]);
-  assert.deepEqual(free.candidates.map((c) => c.active), [false, true]);
   assert.equal(free.activeLabel, "c");
+  assert.deepEqual(free.candidates.map((c) => c.model), ["opencode/b", "opencode/a"]);
   const openrouter = view.rows[1];
-  assert.equal(openrouter.candidates.length, 1);
-  assert.equal(openrouter.candidates[0].label, "z-ai/glm-5.3-flash");
-  assert.equal(openrouter.candidates[0].share, "40%");
-  assert.equal(openrouter.candidates[0].active, true);
-  assert.equal(view.choices.length, 3);
+  assert.equal(openrouter.activeLabel, "z-ai/glm-5.3-flash");
+  assert.equal(openrouter.candidates.length, 0);
+  assert.deepEqual(view.choices.map((c) => c.model), ["opencode/b", "opencode/a"]);
   assert.equal(view.choices[1].tier, "opencode");
   assert.equal(view.choices[1].slot, "search");
-  assert.equal(view.choices[1].model, "opencode/c");
-  assert.equal(view.choices[2].tier, "openrouter");
 });
 
 test("slot usage without data is n/d and never throws", () => {
@@ -571,9 +566,9 @@ test("instance label shows the live session buckets from the slot cache", () => 
       s2: { agent: "plan", slot: "search", bucket: "search" },
     },
   });
-  assert.equal(Core.instanceSlotText(inst, usage), "search/info, coding");
+  assert.equal(Core.instanceSlotText(inst, usage), "search, coding");
   assert.equal(t.instanceLabel(inst, usage),
-    "proj - sta lavorando (search/info, coding \u00b7 modello) - 2 sessioni");
+    "proj - sta lavorando (search, coding \u00b7 modello) - 2 sessioni");
 
   // an idle session does not contribute its bucket; a missing one is ignored
   t.applyUpdate(payload([
@@ -590,7 +585,7 @@ test("instance label shows the live session buckets from the slot cache", () => 
 });
 
 test("slot helpers: labels, primary slots and short model names", () => {
-  assert.equal(Core.slotBucketLabel("search"), "search/info");
+  assert.equal(Core.slotBucketLabel("search"), "search");
   assert.equal(Core.slotBucketLabel("coding"), "coding");
   assert.equal(Core.slotBucketLabel("review"), "code review");
   assert.equal(Core.slotBucketLabel("nope"), "nope");

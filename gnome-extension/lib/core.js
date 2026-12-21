@@ -939,7 +939,7 @@ export function readStatePayload(data) {
 // cache and its pipe lines, so Node and the QML engine can test the same code.
 
 export const SLOT_BUCKETS = Object.freeze([
-  Object.freeze({ key: "search", label: "search/info", slots: Object.freeze(["search"]) }),
+  Object.freeze({ key: "search", label: "search", slots: Object.freeze(["search"]) }),
   Object.freeze({ key: "coding", label: "coding", slots: Object.freeze(["coding", "coding-fast", "coding-hard"]) }),
   Object.freeze({ key: "review", label: "code review", slots: Object.freeze(["review", "review-final"]) }),
 ]);
@@ -954,7 +954,7 @@ export function slotTierLabel(tier) {
 
 // Routing files can hold "console-openrouter/..." while the DB history uses
 // "openrouter/...". Collapse both to the canonical tier/model form so the
-// active line is readable and its check mark matches the usage candidates.
+// active line is readable and matches the usage candidates it excludes.
 export function normalizeSlotModel(model) {
   const s = String(model ?? "").trim();
   const slash = s.indexOf("/");
@@ -1231,7 +1231,7 @@ export function parseSlotUsageLines(text) {
   return readSlotUsage({ status: "ok", total, buckets: out, active, sessions, other });
 }
 
-// "60% search/info · 35% coding · 5% code review" (or "n/d").
+// "60% search · 35% coding · 5% code review" (or "n/d").
 export function slotUsageSummary(usage) {
   const u = usage && usage.status === "ok" ? usage : null;
   if (!u || u.total <= 0) return "n/d";
@@ -1266,11 +1266,12 @@ export function slotBucketView(usage, key) {
     const candidates = [];
     for (const m of t.models) {
       if (candidates.length >= 2) break;
+      // the active model is already the plain line above: never twice
+      if (normalizeSlotModel(m.model) === activeModel) continue;
       candidates.push({
         model: m.model,
         label: shortModel(m.model),
         share: pct(m.tokens, bucket.tokens),
-        active: normalizeSlotModel(m.model) === activeModel,
       });
     }
     rows.push({
@@ -1282,8 +1283,9 @@ export function slotBucketView(usage, key) {
     });
   }
 
-  // Flat views for QML (no nested modelData shadowing): one line per tier
-  // with the active model, one entry per clickable candidate.
+  // Flat views for QML (no nested modelData shadowing): one plain line per
+  // tier with the active model (no ornament: it is not switchable), one
+  // clickable entry per alternative candidate.
   const activeLines = [];
   const choices = [];
   for (const row of rows) {
@@ -1294,7 +1296,6 @@ export function slotBucketView(usage, key) {
         slot: bucket.primary,
         model: c.model,
         label: `${row.tierLabel}: ${c.label} (${c.share})`,
-        active: c.active,
       });
     }
   }

@@ -101,7 +101,7 @@ test("instanceLabel shows the model in use, including paid OpenRouter models", (
     "hy4-flash-free, tencent/hy4-flash");
 });
 
-test("OpenRouter routing prefix is normalized in labels and active check marks", () => {
+test("OpenRouter routing prefix is normalized in labels and active lines", () => {
   assert.equal(Core.normalizeSlotModel("console-openrouter/tencent/hy4-flash"),
     "openrouter/tencent/hy4-flash");
   assert.equal(Core.normalizeSlotModel("opencode-go/hy4-flash-free"), "opencode/hy4-flash-free");
@@ -126,9 +126,8 @@ test("OpenRouter routing prefix is normalized in labels and active check marks",
   const view = Core.slotBucketView(usage, "search");
   assert.equal(view.activeLines[0], "free OpenCode: hy4-flash-free");
   assert.equal(view.activeLines[1], "OpenRouter: tencent/hy4-flash");
-  const paid = view.choices.find((c) => c.tier === "openrouter");
-  assert.equal(paid.label, "OpenRouter: tencent/hy4-flash (40%)");
-  assert.equal(paid.active, true, "the active paid model must carry the check mark");
+  // the active models are plain lines, never repeated as clickable choices
+  assert.deepEqual(view.choices, []);
 });
 
 test("plugin reports the last assistant model for every provider, OpenRouter included", async (t) => {

@@ -57,7 +57,7 @@ When the routing layout is missing it shows "non configurato" and does nothing.
 The **Modelli per slot** section shows a non-interactive summary line followed
 by three first-level submenus with how the local OpenCode history (token
 usage of every assistant message in `~/.local/share/opencode/opencode.db`,
-read-only) splits across the three routing buckets: `search/info`, `coding`
+read-only) splits across the three routing buckets: `search`, `coding`
 (`coding`, `coding-fast`, `coding-hard`) and `code review` (`review`,
 `review-final`). The submenus stay directly under the tray menu because GNOME
 Shell closes the parent when a nested submenu opens; that is also why cache
@@ -66,7 +66,7 @@ The agent -> slot map is derived from
 `~/.config/opencode/opencode.jsonc` (`"{file:routing/active/<slot>}"`) and is
 used as fallback: when the actual model of an assistant message is configured
 in slots of a single bucket in `routing/`, that bucket wins (so `hy4-flash`
-usage counts as `search/info` even if produced by `build`); models missing or
+usage counts as `search` even if produced by `build`); models missing or
 ambiguous across buckets stay with the agent. The same rule applies to the
 session model from `session_v2`.
 The same report reads `session_v2(id, agent, model)` from the DB and caches

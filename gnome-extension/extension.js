@@ -492,9 +492,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
                 for (const cand of row.candidates) {
                     const it = new PopupMenu.PopupMenuItem(
                         `${row.tierLabel}: ${cand.label} (${cand.share})`);
-                    it.setOrnament(cand.active
-                        ? PopupMenu.Ornament.CHECK
-                        : PopupMenu.Ornament.NONE);
                     it.connect('activate',
                         () => this._setSlot(row.tier, bucket.primary, cand.model));
                     sub.menu.addMenuItem(it);

@@ -55,9 +55,9 @@ Left-click the icon for the menu:
 | Item | What it does |
 | --- | --- |
 | `tempo: …` | share of time: thinking / shell commands / edits (waiting time excluded; tiny slices show `<1%`) |
-| `OpenCode instances (N)` | live non-idle projects only, with the active routing bucket (`search/info`, `coding`, `code review`) of their live sessions |
+| `OpenCode instances (N)` | live non-idle projects only, with the active routing bucket (`search`, `coding`, `code review`) of their live sessions |
 | `Tier modelli: …` | toggles OpenCode routing between free OpenCode (`opencode`) and OpenRouter (`openrouter`), via `~/.config/opencode/routing/active`; disabled if the routing layout is missing |
-| `Modelli per slot: …` | usage share of `search/info`, `coding`, `code review` from the local OpenCode history (tokens, all history); submenu per bucket with the active model per tier and the 2 most used models (free / OpenRouter); clicking one writes `~/.config/opencode/routing/<tier>/<slot>` and runs `opencode reload` (GNOME/KDE; Windows shows no row yet) |
+| `Modelli per slot: …` | usage share of `search`, `coding`, `code review` from the local OpenCode history (tokens, all history); submenu per bucket with the active model per tier as plain lines plus up to 2 alternative candidates (free / OpenRouter); clicking one writes `~/.config/opencode/routing/<tier>/<slot>` and runs `opencode reload` (GNOME/KDE; Windows shows no row yet) |
 | `Notification popup` / `Warning sound` / `Blinking icon` | off by default |
 | `Start with Windows/session` | toggle autostart |
 | `Exit` / `Esci` | closes the indicator (does not log out) |

@@ -36,7 +36,7 @@ TOP_DEFAULT = 2
 
 # bucket -> slot che vi contribuiscono (ordine di visualizzazione).
 BUCKETS = (
-    ("search", "search/info", ("search",)),
+    ("search", "search", ("search",)),
     ("coding", "coding", ("coding", "coding-fast", "coding-hard")),
     ("review", "code review", ("review", "review-final")),
 )

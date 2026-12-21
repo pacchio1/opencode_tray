@@ -1,7 +1,7 @@
 # Spec: "Modelli per slot" — percentuali d'uso e scelta modello per tier
 
 /goal Il tray (GNOME + KDE) mostra nel menu la sezione "Modelli per slot" con la
-percentuale d'uso reale dei bucket **search/info**, **coding**, **code review**
+percentuale d'uso reale dei bucket **search**, **coding**, **code review**
 (dallo storico locale di OpenCode) e, per ogni bucket, un sottomenu con i 2
 modelli più usati per tier (free OpenCode / OpenRouter); il clic su un modello
 scrive lo slot di routing del tier corrispondente e ricarica OpenCode.
@@ -136,7 +136,7 @@ Esempio: `proj - sta lavorando (coding · modello: tencent/hy4-flash)`.
 I file di routing della macchina reale contengono valori come
 `console-openrouter/tencent/hy4-flash`, mentre le righe `M|` del DB usano
 `openrouter/tencent/hy4-flash`. Senza normalizzazione la riga attiva OpenRouter
-mostra il prefisso grezzo e il ✓ non coincide con il candidato corrispondente.
+mostra il prefisso grezzo e non coincide con il modello attivo del DB.
 
 `core.js` normalizza i riferimenti al momento della lettura: un prefisso
 `opencode*` diventa `opencode/`, un prefisso che finisce con `-openrouter`
@@ -147,14 +147,15 @@ normalizzazione vale per `activeModel`, per il confronto con i candidati e per
 ## UI
 
 GNOME (`extension.js`): riga non interattiva `Modelli per slot: 60%
-search/info · 35% coding · 5% code review`, subito sotto la riga `tempo: ...`
+search · 35% coding · 5% code review`, subito sotto la riga `tempo: ...`
 e prima di `Istanze opencode`, seguita da **tre sottomenu di primo livello**
-direttamente nel menu del tray: `search/info 60%`, `coding 35%`,
+direttamente nel menu del tray: `search 60%`, `coding 35%`,
 `code review 5%`. Niente sottomenu annidati: GNOME Shell tiene
 un solo sottomenu aperto per menu top-level (`PopupMenu._setOpenedSubMenu`
 chiude il padre quando se ne apre uno interno). Ogni sottomenu contiene:
-modello free attivo, modello OpenRouter attivo, separatore, fino a 2 candidati
-per tier (✓ sull'attivo). Il clic chiama
+modello free attivo, modello OpenRouter attivo (righe non interattive, senza
+spunta) e, dopo un separatore, fino a 2 candidati alternativi per tier: il
+modello attivo non è mai ripetuto come candidato. Il clic chiama
 `slot-usage.py set <tier> <slot-primario> <model>`; slot primario = `search`,
 `coding`, `review` (coding-fast/hard restano fallback non toccati).
 
