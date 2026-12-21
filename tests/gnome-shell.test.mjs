@@ -343,6 +343,13 @@ test("Modelli per slot: usage summary, bucket submenus and click -> slot set com
   assert.equal(indicator.menu.items.filter((i) => i === indicator._slotsItem).length, 1);
   assert.ok(indicator.menu.items.includes(buckets[0]));
   assert.equal(indicator._slotsItem.menu, undefined);
+  // slots block sits right under the tempo line, before Istanze opencode
+  const items = indicator.menu.items;
+  assert.equal(items.indexOf(indicator._slotsItem), items.indexOf(indicator._timeItem) + 1);
+  assert.equal(items.indexOf(buckets[0]), items.indexOf(indicator._slotsItem) + 1);
+  assert.equal(items.indexOf(buckets[1]), items.indexOf(indicator._slotsItem) + 2);
+  assert.equal(items.indexOf(buckets[2]), items.indexOf(indicator._slotsItem) + 3);
+  assert.equal(items.indexOf(indicator._projectsItem), items.indexOf(indicator._slotsItem) + 4);
 
   const search = buckets[0].menu.items;
   assert.equal(search[0].label.text, "free OpenCode: hy4-flash-free");

@@ -292,6 +292,41 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
             'tempo: thinking 0% - comando 0% - edit 0%', {reactive: false});
         this.menu.addMenuItem(this._timeItem);
 
+        // "Modelli per slot": non-interactive header with the usage summary,
+        // followed by one first-level submenu per bucket. GNOME Shell keeps a
+        // single open submenu per top-level menu (PopupMenu._setOpenedSubMenu
+        // closes the parent when a nested submenu opens), so the bucket menus
+        // must stay directly under the tray menu.
+        this._slotsItem = new PopupMenu.PopupMenuItem('Modelli per slot: n/d', {reactive: false});
+        this.menu.addMenuItem(this._slotsItem);
+        this._slotMenuItems = {};
+        for (const def of Core.SLOT_BUCKETS) {
+            const sub = new PopupMenu.PopupSubMenuMenuItem(`${def.label} 0%`);
+            this.menu.addMenuItem(sub);
+            this._slotMenuItems[def.key] = sub;
+        }
+        this._slotUsage = Core.emptySlotUsage();
+        this._slotUsageKey = '';
+        this._slotUsageStamp = '';
+        this._slotMenuPending = false;
+        this._menuOpen = false;
+        this._slotUsageSpawnAt = 0;
+        this._slotUsageLogged = false;
+        // Recompute the usage every time the menu is opened (fresh numbers,
+        // no blocking: the helper runs in background and the poll updates).
+        // While the menu is open, cache updates are deferred to close so a
+        // rebuild never destroys the submenu the user is navigating.
+        if (typeof this.menu.connect === 'function') {
+            this.menu.connect('open-state-changed', (_menu, open) => {
+                this._menuOpen = !!open;
+                if (open) {
+                    this._refreshSlotUsage(true);
+                    return;
+                }
+                if (this._slotMenuPending) this._buildSlotMenu(true);
+            });
+        }
+
         this._projectsItem = new PopupMenu.PopupSubMenuMenuItem('Istanze opencode (0)');
         this.menu.addMenuItem(this._projectsItem);
 
@@ -333,41 +368,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
             if ((this._tier === Core.TIER_FREE) !== !!v) this._toggleTier();
         });
         this.menu.addMenuItem(this._tierItem);
-
-        // "Modelli per slot": non-interactive header with the usage summary,
-        // followed by one first-level submenu per bucket. GNOME Shell keeps a
-        // single open submenu per top-level menu (PopupMenu._setOpenedSubMenu
-        // closes the parent when a nested submenu opens), so the bucket menus
-        // must stay directly under the tray menu.
-        this._slotsItem = new PopupMenu.PopupMenuItem('Modelli per slot: n/d', {reactive: false});
-        this.menu.addMenuItem(this._slotsItem);
-        this._slotMenuItems = {};
-        for (const def of Core.SLOT_BUCKETS) {
-            const sub = new PopupMenu.PopupSubMenuMenuItem(`${def.label} 0%`);
-            this.menu.addMenuItem(sub);
-            this._slotMenuItems[def.key] = sub;
-        }
-        this._slotUsage = Core.emptySlotUsage();
-        this._slotUsageKey = '';
-        this._slotUsageStamp = '';
-        this._slotMenuPending = false;
-        this._menuOpen = false;
-        this._slotUsageSpawnAt = 0;
-        this._slotUsageLogged = false;
-        // Recompute the usage every time the menu is opened (fresh numbers,
-        // no blocking: the helper runs in background and the poll updates).
-        // While the menu is open, cache updates are deferred to close so a
-        // rebuild never destroys the submenu the user is navigating.
-        if (typeof this.menu.connect === 'function') {
-            this.menu.connect('open-state-changed', (_menu, open) => {
-                this._menuOpen = !!open;
-                if (open) {
-                    this._refreshSlotUsage(true);
-                    return;
-                }
-                if (this._slotMenuPending) this._buildSlotMenu(true);
-            });
-        }
 
         this._balloonItem = new PopupMenu.PopupSwitchMenuItem(
             'Popup di notifica', !!this._settings.balloon);

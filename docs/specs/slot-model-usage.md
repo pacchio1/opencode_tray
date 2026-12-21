@@ -97,9 +97,10 @@ dei bucket restano rinviati alla chiusura.
 ## UI
 
 GNOME (`extension.js`): riga non interattiva `Modelli per slot: 60%
-search/info · 35% coding · 5% code review`, seguita da **tre sottomenu di
-primo livello** direttamente nel menu del tray: `search/info 60%`,
-`coding 35%`, `code review 5%`. Niente sottomenu annidati: GNOME Shell tiene
+search/info · 35% coding · 5% code review`, subito sotto la riga `tempo: ...`
+e prima di `Istanze opencode`, seguita da **tre sottomenu di primo livello**
+direttamente nel menu del tray: `search/info 60%`, `coding 35%`,
+`code review 5%`. Niente sottomenu annidati: GNOME Shell tiene
 un solo sottomenu aperto per menu top-level (`PopupMenu._setOpenedSubMenu`
 chiude il padre quando se ne apre uno interno). Ogni sottomenu contiene:
 modello free attivo, modello OpenRouter attivo, separatore, fino a 2 candidati
