@@ -54,17 +54,12 @@ Left-click the icon for the menu:
 
 | Item | What it does |
 | --- | --- |
-| `status: …` | current state + number of active instances |
-| `opencode: ca. …$` | estimated cost (what you would pay if the model were not free) |
 | `tempo: …` | share of time: thinking / shell commands / edits (waiting time excluded; tiny slices show `<1%`) |
-| `OpenCode instances (N)` | live non-idle projects only, with the active routing bucket (`search/info`, `coding`, `code review`) of their live sessions; per-project cost is in Cost info |
-| `Reset cost count` | restart cost counting from zero |
-| `Cost info` | window: cost per project/model, today/7-day totals, weekly/monthly projection |
+| `OpenCode instances (N)` | live non-idle projects only, with the active routing bucket (`search/info`, `coding`, `code review`) of their live sessions |
 | `Tier modelli: …` | toggles OpenCode routing between free OpenCode (`opencode`) and OpenRouter (`openrouter`), via `~/.config/opencode/routing/active`; disabled if the routing layout is missing |
 | `Modelli per slot: …` | usage share of `search/info`, `coding`, `code review` from the local OpenCode history (tokens, all history); submenu per bucket with the active model per tier and the 2 most used models (free / OpenRouter); clicking one writes `~/.config/opencode/routing/<tier>/<slot>` and runs `opencode reload` (GNOME/KDE; Windows shows no row yet) |
 | `Notification popup` / `Warning sound` / `Blinking icon` | off by default |
 | `Start with Windows/session` | toggle autostart |
-| `Open … config` | opens config/install folders |
 | `Exit` / `Esci` | closes the indicator (does not log out) |
 
 On Windows the icon sits in the hidden-icons tray (`^` arrow) — drag it out to pin it.

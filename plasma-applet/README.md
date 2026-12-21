@@ -34,7 +34,7 @@ in `tray.mjs`/`core.mjs` and the QML files stay thin.
 | Icon black / green / yellow / red | `assets/icon-*.svg` | same icons, `contents/icons/` |
 | Worst state across instances | `TrayModel.recompute()` | same, via `core.mjs` |
 | Cost as delta of cumulative values | same | same |
-| "Reset cost count" baseline | `cost-base.json` | same file |
+| Cost baseline (kept across restarts) | `cost-base.json` | same file |
 | Totals survive a tray restart | `cost-totals.json` | same file |
 | Cost report | same text, `buildReport()` | same text, opened with `kdialog` when present |
 | Notification popup / warning sound | `Main.notify` / canberra | `kdialog --passivepopup` or `notify-send` / canberra or `paplay` |
@@ -65,8 +65,7 @@ Same files as GNOME - one settings file serves both frontends:
 | `/tmp/opencode-tray-state.json` | last payload from the plugin (atomic) |
 | `~/.config/opencode-tray/settings.json` | port, popup, sound, timeout, autostart |
 | `~/.config/opencode-tray/cost-totals.json` | accumulated totals per project/model + last cumulative values per session |
-| `~/.config/opencode-tray/cost-base.json` | baseline of "Reset cost count" |
-| `~/.config/opencode-tray/cost-report.txt` | last generated cost report |
+| `~/.config/opencode-tray/cost-base.json` | cost baseline loaded at startup |
 | `~/.config/opencode-tray/tray.log` | events (reset, autostart) |
 | `~/.config/autostart/opencode-tray.desktop` | starts the listener with the session |
 

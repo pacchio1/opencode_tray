@@ -32,7 +32,7 @@ the notification area).
 | Session timeout `heartbeatTimeoutSec` | same, using payload `ts`/`receivedAt` |
 | Cost as delta of cumulative values | same (`deltaModel`) |
 | Restart of opencode: totals never go backwards | `absolute` delta branch |
-| "Reset cost count" baseline | `cost-base.json` |
+| Cost baseline (kept across restarts) | `cost-base.json` |
 | Totals and last values survive a tray restart | `cost-totals.json` |
 | `cost-base.txt` / `cost-totals.txt` | JSON equivalents (same data) |
 | Project list sorted by last activity | same (`instanceList`), only live non-idle instances |
@@ -90,8 +90,7 @@ shows `n/d`.
 | `/tmp/opencode-tray-state.json` | last payload from the plugin (atomic) |
 | `~/.config/opencode-tray/settings.json` | port, popup, sound, timeout, autostart, position |
 | `~/.config/opencode-tray/cost-totals.json` | accumulated totals per project/model + last cumulative values per session |
-| `~/.config/opencode-tray/cost-base.json` | baseline of "Reset cost count" |
-| `~/.config/opencode-tray/cost-report.txt` | last generated cost report |
+| `~/.config/opencode-tray/cost-base.json` | cost baseline loaded at startup |
 | `~/.config/opencode-tray/tray.log` | state changes and autostart events |
 
 `OPENCODE_TRAY_CONFIG_DIR` overrides the config directory (used by tests).

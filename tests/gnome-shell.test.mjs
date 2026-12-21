@@ -1,7 +1,7 @@
 // Runs the real gnome-extension/extension.js outside GNOME Shell with the
 // gi:// and shell:// modules mocked (tests/mocks/gnome). This covers the shell
-// half that core.test.mjs cannot: polling, menu labels, icon choice, reset,
-// notifications, autostart and panel position.
+// half that core.test.mjs cannot: polling, menu labels, icon choice, the cost
+// model, notifications, autostart and panel position.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { register } from "node:module";
@@ -73,19 +73,14 @@ async function loadExtension(t, settings = {}) {
   return { ext, indicator: ext._indicator, home, configDir, stateFile };
 }
 
-function readJson(file) {
-  return JSON.parse(fs.readFileSync(file, "utf8"));
-}
-
-test("state file drives icon, status, cost, time and project menu", async (t) => {
+test("state file drives icon, cost, time and project menu", async (t) => {
   const { indicator, stateFile } = await loadExtension(t);
   writeState(stateFile, [sessionLine({ models: [modelRec({ input: 1000, cost: 1 })] })]);
   GLib.runTimeouts();
 
   assert.equal(indicator._state, "working");
   assert.match(indicator._icon.gicon.path, /icon-working\.svg$/);
-  assert.equal(indicator._statusItem.label.text, "stato: verde, sta lavorando - 1 istanze opencode");
-  assert.equal(indicator._costItem.label.text, "opencode: ca. 1.00 $");
+  assert.equal(indicator._model.displayCost(), 1);
   assert.equal(indicator._timeItem.label.text, "tempo: thinking 62% - comando 31% - edit 6%");
   assert.equal(indicator._projectsItem.label.text, "Istanze opencode (1)");
   assert.equal(indicator._projectsItem.menu.items[0].label.text,
@@ -125,32 +120,29 @@ test("repeated cumulative payloads are not counted twice", async (t) => {
   const { indicator, stateFile } = await loadExtension(t);
   writeState(stateFile, [sessionLine({ models: [modelRec({ input: 100, cost: 1 })] })]);
   GLib.runTimeouts();
-  assert.equal(indicator._costItem.label.text, "opencode: ca. 1.00 $");
+  assert.equal(indicator._model.displayCost(), 1);
 
   writeState(stateFile, [sessionLine({ models: [modelRec({ input: 100, cost: 1 })] })]);
   GLib.runTimeouts();
-  assert.equal(indicator._costItem.label.text, "opencode: ca. 1.00 $");
+  assert.equal(indicator._model.displayCost(), 1);
 
   writeState(stateFile, [sessionLine({ models: [modelRec({ input: 150, cost: 1.5 })] })]);
   GLib.runTimeouts();
-  assert.equal(indicator._costItem.label.text, "opencode: ca. 1.50 $");
+  assert.equal(indicator._model.displayCost(), 1.5);
 });
 
-test("reset writes the baseline and the menu restarts from zero", async (t) => {
-  const { indicator, stateFile, configDir } = await loadExtension(t);
+test("model reset restarts the cost from zero", async (t) => {
+  const { indicator, stateFile } = await loadExtension(t);
   writeState(stateFile, [sessionLine({ models: [modelRec({ input: 150, cost: 1.5 })] })]);
   GLib.runTimeouts();
-  assert.equal(indicator._costItem.label.text, "opencode: ca. 1.50 $");
+  assert.equal(indicator._model.displayCost(), 1.5);
 
-  indicator._resetItem.activate();
-  assert.equal(indicator._costItem.label.text, "opencode: ca. 0.00 $");
-  const base = readJson(path.join(configDir, "cost-base.json"));
-  assert.ok(base.resetAt > 0);
-  assert.equal(Object.keys(base.instances).length, 1);
+  indicator._model.resetCosts();
+  assert.equal(indicator._model.displayCost(), 0);
 
   writeState(stateFile, [sessionLine({ models: [modelRec({ input: 200, cost: 2.0 })] })]);
   GLib.runTimeouts();
-  assert.equal(indicator._costItem.label.text, "opencode: ca. 0.500 $");
+  assert.equal(indicator._model.displayCost(), 0.5);
 });
 
 test("attention alerts once according to the popup setting", async (t) => {
@@ -187,8 +179,6 @@ test("shell state selects the purple icon", async (t) => {
   GLib.runTimeouts();
   assert.equal(indicator._state, "shell");
   assert.match(indicator._icon.gicon.path, /icon-shell\.svg$/);
-  assert.equal(indicator._statusItem.label.text,
-    "stato: viola, shell/subagent in esecuzione - 1 istanze opencode");
 });
 
 test("payload state drives the icon for sessions without a project (home)", async (t) => {
@@ -200,8 +190,6 @@ test("payload state drives the icon for sessions without a project (home)", asyn
   GLib.runTimeouts();
   assert.equal(indicator._state, "shell");
   assert.match(indicator._icon.gicon.path, /icon-shell\.svg$/);
-  assert.equal(indicator._statusItem.label.text,
-    "stato: viola, shell/subagent in esecuzione - 0 istanze opencode");
   assert.equal(indicator._projectsItem.label.text, "Istanze opencode (0)");
 
   // a stale file (opencode closed) drops the reported state

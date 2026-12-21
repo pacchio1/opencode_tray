@@ -59,8 +59,6 @@ PlasmoidItem {
 
     fullRepresentation: FullRepresentation {
         iconSource: root.iconSource
-        statusLine: root.statusLine
-        costLine: root.costLine
         timeLine: root.timeLine
         instanceLabels: root.instanceLabels
         balloon: root.balloon
@@ -73,12 +71,9 @@ PlasmoidItem {
         slotUsageLine: root.slotUsageLine
         slotBuckets: root.slotBuckets
 
-        onResetRequested: root.resetCosts()
-        onInfoRequested: root.infoCosts()
         onTierToggleRequested: function (freeTier) { root.toggleTier(freeTier); }
         onSlotModelRequested: function (tier, slot, model) { root.setSlotModel(tier, slot, model); }
         onOptionChanged: function (key, value) { root.setOption(key, value); }
-        onOpenFolderRequested: function (which) { root.openFolder(which); }
         onExitRequested: root.exitApplet()
     }
 
@@ -264,31 +259,6 @@ PlasmoidItem {
                 "paplay /usr/share/sounds/freedesktop/stereo/dialog-warning.oga; fi"));
         }
         // flash intentionally has no visual effect (fixed colour), as on GNOME.
-    }
-
-    function resetCosts() {
-        if (!root.controller) return;
-        const out = root.controller.resetCosts();
-        writeText(root.paths.baseFile, out.basesText);
-        writeText(root.paths.totalsFile, out.totalsText);
-        refreshView(out.view);
-        io.run(Tray.appendLogCommand(root.paths.logFile, "conteggio costi azzerato"));
-    }
-
-    function infoCosts() {
-        if (!root.controller) return;
-        writeText(root.paths.reportFile, root.controller.reportText());
-        const window = Tray.fileUrlToPath(Qt.resolvedUrl("../scripts/cost-info-window.py"));
-        io.run("bash -c " + Tray.shellQuote(
-            "python3 " + Tray.shellQuote(window) + " " + Tray.shellQuote(root.paths.reportFile) +
-            " >/dev/null 2>&1 &"));
-    }
-
-    function openFolder(which) {
-        let folder = root.paths.opencodeConfigDir;
-        if (which === "extension") folder = Tray.fileUrlToPath(Qt.resolvedUrl(".."));
-        else if (which === "tray") folder = root.paths.configDir;
-        Qt.openUrlExternally("file://" + folder);
     }
 
     function setOption(key, value) {

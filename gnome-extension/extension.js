@@ -30,7 +30,6 @@ const CONFIG_DIR = GLib.getenv('OPENCODE_TRAY_CONFIG_DIR') ||
 const SETTINGS_FILE = CONFIG_DIR + '/settings.json';
 const TOTALS_FILE = CONFIG_DIR + '/cost-totals.json';
 const BASE_FILE = CONFIG_DIR + '/cost-base.json';
-const REPORT_FILE = CONFIG_DIR + '/cost-report.txt';
 const SLOT_USAGE_FILE = CONFIG_DIR + '/slot-usage.json';
 // Cache older than this triggers a background refresh (slot-usage.py report,
 // ~0.4 s of python): the menu opening forces a fresh report anyway.
@@ -109,14 +108,6 @@ function writeJson(path, obj) {
 
 function shellQuote(text) {
     return "'" + String(text).replace(/'/g, "'\\''") + "'";
-}
-
-function openFolder(path) {
-    try {
-        Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), null);
-    } catch (e) {
-        logError(`openFolder ${path}`, e);
-    }
 }
 
 function appendLog(message) {
@@ -282,12 +273,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         this.add_child(this._icon);
 
         // --- menu (same items and order as the Windows tray) ---
-        this._statusItem = new PopupMenu.PopupMenuItem('status: inactive', {reactive: false});
-        this.menu.addMenuItem(this._statusItem);
-
-        this._costItem = new PopupMenu.PopupMenuItem('opencode: ca. 0.00 $', {reactive: false});
-        this.menu.addMenuItem(this._costItem);
-
         this._timeItem = new PopupMenu.PopupMenuItem(
             'tempo: thinking 0% - comando 0% - edit 0%', {reactive: false});
         this.menu.addMenuItem(this._timeItem);
@@ -329,16 +314,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
         this._projectsItem = new PopupMenu.PopupSubMenuMenuItem('Istanze opencode (0)');
         this.menu.addMenuItem(this._projectsItem);
-
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
-        this._resetItem = new PopupMenu.PopupMenuItem('Azzera conteggio costi');
-        this._resetItem.connect('activate', () => this._onReset());
-        this.menu.addMenuItem(this._resetItem);
-
-        this._infoItem = new PopupMenu.PopupMenuItem('Info costi (modello - token)');
-        this._infoItem.connect('activate', () => this._onInfo());
-        this.menu.addMenuItem(this._infoItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
@@ -390,21 +365,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
             'Avvia con la sessione', !!this._settings.startWithSession);
         this._autostartItem.connect('toggled', (_i, v) => this._setOpt('startWithSession', v));
         this.menu.addMenuItem(this._autostartItem);
-
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
-        this._cfgItem = new PopupMenu.PopupMenuItem('Apri configurazione opencode');
-        this._cfgItem.connect('activate', () =>
-            openFolder(GLib.get_home_dir() + '/.config/opencode'));
-        this.menu.addMenuItem(this._cfgItem);
-
-        this._instItem = new PopupMenu.PopupMenuItem('Apri cartella estensione');
-        this._instItem.connect('activate', () => openFolder(this._ext.path));
-        this.menu.addMenuItem(this._instItem);
-
-        this._logItem = new PopupMenu.PopupMenuItem('Apri configurazione tray');
-        this._logItem.connect('activate', () => openFolder(CONFIG_DIR));
-        this.menu.addMenuItem(this._logItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
@@ -576,25 +536,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         writeJson(TOTALS_FILE, json);
     }
 
-    _onReset() {
-        this._model.resetCosts();
-        writeJson(BASE_FILE, this._model.toBasesJSON());
-        this._saveTotals();
-        appendLog('conteggio costi azzerato');
-        this._refreshMenu();
-    }
-
-    _onInfo() {
-        const report = this._model.buildReport(Date.now());
-        writeText(REPORT_FILE, report);
-        try {
-            const win = shellQuote(this._ext.path + '/cost-info-window.py');
-            GLib.spawn_command_line_async(`python3 ${win} ${shellQuote(REPORT_FILE)}`);
-        } catch (e) {
-            logError('apertura finestra costi', e);
-        }
-    }
-
     _poll() {
         try {
             this._pollUnsafe();
@@ -703,11 +644,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         this._syncSwitch(this._flashItem, this._settings.flash);
         this._syncSwitch(this._autostartItem, this._settings.startWithSession);
 
-        const live = this._model.liveCount();
-        this._statusItem.label.text =
-            `stato: ${Core.stateLabel(this._state)} - ${live} istanze opencode`;
-        this._costItem.label.text =
-            `opencode: ca. ${Core.money(this._model.displayCost())}`;
         this._timeItem.label.text = Core.timingLabel(this._model.timing);
 
         const list = this._model.instanceList();

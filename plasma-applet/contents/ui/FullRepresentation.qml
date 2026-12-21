@@ -19,8 +19,6 @@ PlasmaExtras.Representation {
     Layout.minimumHeight: content.implicitHeight + Kirigami.Units.gridUnit * 2
 
     property string iconSource
-    property string statusLine
-    property string costLine
     property string timeLine
     property var instanceLabels: []
     property bool balloon
@@ -34,12 +32,9 @@ PlasmaExtras.Representation {
     property var slotBuckets: []
     property string expandedBucket: ""
 
-    signal resetRequested()
-    signal infoRequested()
     signal tierToggleRequested(bool freeTier)
     signal slotModelRequested(string tier, string slot, string model)
     signal optionChanged(string key, bool value)
-    signal openFolderRequested(string which)
     signal exitRequested()
 
     ColumnLayout {
@@ -62,17 +57,6 @@ PlasmaExtras.Representation {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 0
-                PlasmaComponents3.Label {
-                    Layout.fillWidth: true
-                    text: full.statusLine
-                    font.bold: true
-                    elide: Text.ElideRight
-                }
-                PlasmaComponents3.Label {
-                    Layout.fillWidth: true
-                    text: full.costLine
-                    elide: Text.ElideRight
-                }
                 PlasmaComponents3.Label {
                     Layout.fillWidth: true
                     text: full.timeLine
@@ -158,25 +142,6 @@ PlasmaExtras.Representation {
             opacity: 0.4
         }
 
-        // --- cost actions ---
-        PlasmaComponents3.Button {
-            Layout.fillWidth: true
-            text: "Azzera conteggio costi"
-            onClicked: full.resetRequested()
-        }
-        PlasmaComponents3.Button {
-            Layout.fillWidth: true
-            text: "Info costi (modello - token)"
-            onClicked: full.infoRequested()
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: 1
-            color: Kirigami.Theme.disabledTextColor
-            opacity: 0.4
-        }
-
         // --- options (same switches as the other trays) ---
         // Routing tier: checked = free OpenCode tier, unchecked = OpenRouter.
         PlasmaComponents3.Switch {
@@ -214,22 +179,7 @@ PlasmaExtras.Representation {
             opacity: 0.4
         }
 
-        // --- folders and exit ---
-        PlasmaComponents3.Button {
-            Layout.fillWidth: true
-            text: "Apri configurazione opencode"
-            onClicked: full.openFolderRequested("opencode")
-        }
-        PlasmaComponents3.Button {
-            Layout.fillWidth: true
-            text: "Apri cartella estensione"
-            onClicked: full.openFolderRequested("extension")
-        }
-        PlasmaComponents3.Button {
-            Layout.fillWidth: true
-            text: "Apri configurazione tray"
-            onClicked: full.openFolderRequested("tray")
-        }
+        // --- exit ---
         PlasmaComponents3.Button {
             Layout.fillWidth: true
             text: "Esci"

@@ -34,15 +34,12 @@ test("extension delegates aggregation to lib/core.js", () => {
   assert.match(src, /import \* as Core from '\.\/lib\/core\.js'/);
   assert.match(src, /new Core\.TrayModel\(/);
   assert.match(src, /Core\.parseSettings/);
-  assert.match(src, /Core\.stateLabel/);
   assert.match(src, /Core\.timingLabel/);
 });
 
 test("extension keeps the Windows menu items and the four icon states", () => {
   const src = read("extension.js");
   for (const label of [
-    "Azzera conteggio costi",
-    "Info costi (modello - token)",
     "Tier modelli",
     "Popup di notifica",
     "Suono di avviso",
@@ -55,18 +52,30 @@ test("extension keeps the Windows menu items and the four icon states", () => {
   for (const icon of ["icon-idle", "icon-working", "icon-shell", "icon-attention", "icon-quota"]) {
     assert.ok(src.includes(icon), `missing icon state: ${icon}`);
   }
+  // removed from the menu on purpose: no cost UI and no folder shortcuts
+  for (const gone of [
+    "Azzera conteggio costi",
+    "Info costi (modello - token)",
+    "Apri configurazione opencode",
+    "Apri cartella estensione",
+    "Apri configurazione tray",
+    "_statusItem",
+    "_costItem",
+  ]) {
+    assert.ok(!src.includes(gone), `removed menu entry still present: ${gone}`);
+  }
 });
 
-test("extension persists totals/bases and builds the same cost report", () => {
+test("extension persists totals/bases from the shared model", () => {
   const src = read("extension.js");
   assert.match(src, /cost-totals\.json/);
   assert.match(src, /cost-base\.json/);
-  assert.match(src, /cost-report\.txt/);
   assert.match(src, /toTotalsJSON/);
   assert.match(src, /loadTotalsJSON/);
-  assert.match(src, /toBasesJSON/);
   assert.match(src, /loadBasesJSON/);
-  assert.match(src, /buildReport/);
+  // the report window is no longer reachable from the menu
+  assert.doesNotMatch(src, /cost-report\.txt/);
+  assert.doesNotMatch(src, /buildReport/);
 });
 
 test("extension implements notifications, sound and session autostart", () => {

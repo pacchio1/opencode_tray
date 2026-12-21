@@ -799,7 +799,7 @@ namespace OpencodeTray
         private int _testUntil;
         private volatile bool _uiDirty = true;
 
-        private ToolStripMenuItem _statusItem, _costItem, _timeItem, _resetCostItem, _costInfoItem, _projectsItem,
+        private ToolStripMenuItem _timeItem, _projectsItem,
             _balloonItem, _soundItem, _flashItem, _autostartItem;
         private TrayMessageWindow _messageWindow;
 
@@ -898,14 +898,6 @@ namespace OpencodeTray
         {
             ContextMenuStrip menu = new ContextMenuStrip();
 
-            _statusItem = new ToolStripMenuItem("status: inactive");
-            _statusItem.Enabled = false;
-            menu.Items.Add(_statusItem);
-
-            _costItem = new ToolStripMenuItem("opencode: ca. 0.00 $");
-            _costItem.Enabled = false;
-            menu.Items.Add(_costItem);
-
             // tempo cumulativo: modello (thinking), comandi, modifiche ai file (percentuali)
             _timeItem = new ToolStripMenuItem("tempo: thinking 0% - comando 0% - edit 0%");
             _timeItem.Enabled = false;
@@ -914,16 +906,6 @@ namespace OpencodeTray
             _projectsItem = new ToolStripMenuItem("OpenCode instances");
             _projectsItem.Enabled = true;
             menu.Items.Add(_projectsItem);
-
-            menu.Items.Add(new ToolStripSeparator());
-
-            _resetCostItem = new ToolStripMenuItem("Reset cost count");
-            _resetCostItem.Click += delegate { ResetCosts(); };
-            menu.Items.Add(_resetCostItem);
-
-            _costInfoItem = new ToolStripMenuItem("Cost info (model - token)");
-            _costInfoItem.Click += delegate { ShowCostInfo(); };
-            menu.Items.Add(_costInfoItem);
 
             menu.Items.Add(new ToolStripSeparator());
 
@@ -946,20 +928,6 @@ namespace OpencodeTray
             _autostartItem.Checked = _settings.StartWithWindows;
             _autostartItem.Click += OnToggleAutostart;
             menu.Items.Add(_autostartItem);
-
-            menu.Items.Add(new ToolStripSeparator());
-
-            ToolStripMenuItem cfg = new ToolStripMenuItem("Open opencode config");
-            cfg.Click += delegate { OpenFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "opencode")); };
-            menu.Items.Add(cfg);
-
-            ToolStripMenuItem inst = new ToolStripMenuItem("Open installation folder");
-            inst.Click += delegate { OpenFolder(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\')); };
-            menu.Items.Add(inst);
-
-            ToolStripMenuItem log = new ToolStripMenuItem("Open tray config");
-            log.Click += delegate { OpenFolder(Settings.ConfigDir); };
-            menu.Items.Add(log);
 
             menu.Items.Add(new ToolStripSeparator());
 
@@ -1002,21 +970,12 @@ namespace OpencodeTray
             _flashItem.Checked = _settings.Flash;
             _autostartItem.Checked = _settings.StartWithWindows;
 
-            int live = 0;
-            double totalCost = 0.0;
             List<Instance> list;
             lock (_instances)
             {
                 list = new List<Instance>(_instances.Values);
-                foreach (Instance i in list)
-                {
-                    if (i.Live) live++;
-                    totalCost += i.DisplayCost();
-                }
             }
 
-            _statusItem.Text = "stato: " + StateLabel(_state) + " - " + live + " istanze opencode";
-            _costItem.Text = "opencode: ca. " + Money(totalCost);
             _timeItem.Text = TimingLabel(_timing);
 
             // elenco delle istanze (progetti): SOLO quelle aperte e in corso
@@ -1105,24 +1064,6 @@ namespace OpencodeTray
             string extra = n > 1 ? " - " + n + " sessioni" : "";
             // niente costo qui: resta nella finestra "Cost info"
             return name + " - " + state + detail + extra;
-        }
-
-        private void ResetCosts()
-        {
-            lock (_instances)
-            {
-                foreach (Instance inst in _instances.Values)
-                {
-                    Dictionary<string, ModelStat> b = new Dictionary<string, ModelStat>();
-                    foreach (KeyValuePair<string, ModelStat> kv in inst.Totals)
-                        b[kv.Key] = kv.Value.Clone();
-                    inst.Base = b;
-                }
-            }
-            SaveBases();
-            SaveCostTotals();
-            Log("conteggio costi azzerato");
-            RefreshMenu();
         }
 
         // ------------------------------------------------- basi di conteggio su disco
@@ -1990,15 +1931,6 @@ namespace OpencodeTray
             catch (Exception ex) { LogError("HookExplorer", ex); }
         }
 
-        private static void OpenFolder(string path)
-        {
-            try
-            {
-                if (!Directory.Exists(path)) Directory.CreateDirectory(path);
-                Process.Start(path);
-            }
-            catch (Exception ex) { LogError("OpenFolder", ex); }
-        }
 
         private void WriteIconFile()
         {
