@@ -104,6 +104,8 @@ OpenCode ──events──▶ plugin/opencode-tray.js ──POST 127.0.0.1:4711
 
 The plugin (`plugin/opencode-tray.js`, same file on all platforms) tracks each
 session, sends a heartbeat every 4 s, and reports the most urgent state.
+The tray honours that reported state while the heartbeat is fresh, so sessions
+running from home (not shown as projects) still colour the icon.
 Yellow stays until your question/permission/error is handled; red (quota)
 holds at least 30 s and clears on your next message. Purple covers background
 shells/subagents, including after the turn ends — but green (a model working)

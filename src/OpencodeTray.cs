@@ -32,6 +32,7 @@ namespace OpencodeTray
     internal sealed class StateUpdate
     {
         public string State;
+        public string Reason = string.Empty;
         public string Sessions;
         // millisecondi cumulativi dal plugin: thinking|command|edit
         public string Timing = string.Empty;
@@ -712,6 +713,7 @@ namespace OpencodeTray
             {
                 StateUpdate u = new StateUpdate();
                 u.State = Json.Read(body, "state");
+                u.Reason = Json.Read(body, "reason");
                 u.Sessions = Json.Read(body, "sessions");
                 u.Timing = Json.Read(body, "timing");
                 if (string.IsNullOrEmpty(u.State)) return "stato vuoto";
@@ -782,6 +784,12 @@ namespace OpencodeTray
 
         private TrayState _state = TrayState.Idle;
         private string _reason = string.Empty;
+        // stato aggregato dichiarato dal plugin nell'ultimo payload: copre
+        // anche le sessioni senza cartella di progetto (home), che non
+        // diventano istanze ma devono comunque colorare l'icona
+        private TrayState _payloadState = TrayState.Idle;
+        private string _payloadReason = string.Empty;
+        private long _payloadSeen;
         private string _timing = string.Empty;
         private Icon _iconIdle, _iconWorking, _iconShell, _iconAttention, _iconQuota, _iconDim;
         private int _flashLeft;
@@ -1640,6 +1648,10 @@ namespace OpencodeTray
 
             lock (_instances)
             {
+                _payloadState = ParseState(u.State);
+                _payloadReason = u.Reason ?? string.Empty;
+                _payloadSeen = now;
+
                 foreach (SessionUpdate su in updates)
                 {
                     // niente fallback a process.cwd()/project dell'istanza:
@@ -1770,6 +1782,14 @@ namespace OpencodeTray
                         next = inst.State;
                         bestSeen = inst.LastSeen;
                     }
+                }
+
+                // sessioni senza progetto (home): non sono istanze, ma lo
+                // stato aggregato del plugin le include finche' il payload e' fresco
+                if (_payloadState > next && now - _payloadSeen <= timeout)
+                {
+                    next = _payloadState;
+                    reason = _payloadReason ?? string.Empty;
                 }
             }
 

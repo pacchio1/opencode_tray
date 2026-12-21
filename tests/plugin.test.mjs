@@ -92,6 +92,19 @@ test("a session launched from home is not reported as a project", async (t) => {
   assert.match(real.sessions, /^s1\|real\|\/work\/real\|working\|/);
 });
 
+test("a subagent working in the home folder is purple but not an instance", async (t) => {
+  const { tray, env, handlers } = await setup(t);
+  await handlers.event(event("session.created", { sessionID: "parent", directory: env.home }));
+  await handlers.event(event("session.created", {
+    sessionID: "child",
+    directory: env.home,
+    parentID: "parent",
+  }));
+  await handlers.event(event("session.step.started", { sessionID: "child" }));
+  const shell = await tray.next((p) => p.state === "shell");
+  assert.equal(shell.sessions, "", "home sessions must not be listed as projects");
+});
+
 test("quota state is held against immediate recovery events", async (t) => {
   const clock = fakeClock();
   t.after(() => clock.restore());

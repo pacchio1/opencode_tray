@@ -177,19 +177,19 @@ test("working (green) beats shell (purple); purple alone, attention and quota st
   t.applyUpdate(payload([
     sessionLine({ sid: "a", cwd: "/w/a", state: "idle" }),
     sessionLine({ sid: "b", cwd: "/w/b", state: "shell", activity: "shell" }),
-  ]), NOW + 500);
+  ], { state: "shell" }), NOW + 500);
   assert.equal(t.recompute(NOW + 500, 25).state, "shell");
 
   t.applyUpdate(payload([
     sessionLine({ sid: "a", cwd: "/w/a", state: "working" }),
     sessionLine({ sid: "b", cwd: "/w/b", state: "attention", reason: "permesso" }),
-  ]), NOW + 1000);
+  ], { state: "attention" }), NOW + 1000);
   assert.equal(t.recompute(NOW + 1000, 25).state, "attention");
 
   t.applyUpdate(payload([
     sessionLine({ sid: "a", cwd: "/w/a", state: "quota" }),
     sessionLine({ sid: "b", cwd: "/w/b", state: "shell", activity: "subagent" }),
-  ]), NOW + 2000);
+  ], { state: "quota" }), NOW + 2000);
   assert.equal(t.recompute(NOW + 2000, 25).state, "quota");
 });
 
@@ -272,6 +272,29 @@ test("home folder is not a project, its subfolders are", () => {
   ]), NOW + 2);
   assert.equal(t.instances.size, 1);
   assert.equal([...t.instances.keys()][0], "/home/user/work/proj");
+});
+
+test("plugin top state drives the icon for sessions without a project (home)", () => {
+  const t = new Core.TrayModel({homeDir: "/home/user"});
+  // a subagent working in home: no instance line, but the plugin's top
+  // state is purple and must be honoured while the payload is fresh
+  t.applyUpdate(payload([], { state: "shell", reason: "subagent" }), NOW);
+  let agg = t.recompute(NOW + 1000, 25);
+  assert.equal(agg.state, "shell");
+  assert.equal(agg.reason, "subagent");
+  assert.equal(t.instances.size, 0, "home must not become an instance");
+  assert.equal(t.instanceList().length, 0);
+
+  // a fresh heartbeat keeps it alive, a stale payload goes back to idle
+  t.applyUpdate(payload([], { state: "shell", reason: "subagent" }), NOW + 4000);
+  assert.equal(t.recompute(NOW + 5000, 25).state, "shell");
+  assert.equal(t.recompute(NOW + 4000 + 26_000, 25).state, "idle");
+
+  // a real project working (green) still wins over the purple top state
+  t.applyUpdate(payload([
+    sessionLine({ sid: "w", cwd: "/home/user/work/p", project: "p", state: "working", activity: "modello" }),
+  ], { state: "shell", reason: "subagent" }), NOW + 40_000);
+  assert.equal(t.recompute(NOW + 40_100, 25).state, "working");
 });
 
 test("persisted home instances are dropped on load", () => {

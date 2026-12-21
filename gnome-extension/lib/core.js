@@ -514,6 +514,11 @@ export class TrayModel {
     this.baseStore = new Map();
     this.timing = "";
     this.resetAt = 0;
+    // top-level state reported by the plugin (it aggregates every session,
+    // including those without a project folder such as sessions in home)
+    this.payloadState = "idle";
+    this.payloadReason = "";
+    this.payloadSeen = 0;
   }
 
   clear() {
@@ -522,6 +527,9 @@ export class TrayModel {
     this.baseStore.clear();
     this.timing = "";
     this.resetAt = 0;
+    this.payloadState = "idle";
+    this.payloadReason = "";
+    this.payloadSeen = 0;
   }
 
   // Applies one payload received from the plugin/listener. Returns true when
@@ -604,6 +612,11 @@ export class TrayModel {
       inst.lastSeen = nowMs;
     }
     if (u.timing) this.timing = String(u.timing);
+    if (u.state !== undefined) {
+      this.payloadState = normalizeState(u.state);
+      this.payloadReason = String(u.reason ?? "");
+      this.payloadSeen = toLong(u.ts) || toLong(nowMs);
+    }
     return changed;
   }
 
@@ -644,6 +657,17 @@ export class TrayModel {
         next = inst.state;
         bestSeen = inst.lastSeen;
       }
+    }
+    // Sessions without a project folder (home) never become instances, but
+    // the plugin still aggregates their state in the payload's top state:
+    // honour it while the payload is fresh (heartbeat every 4 s).
+    if (
+      this.payloadState !== "idle" &&
+      nowMs - this.payloadSeen <= timeout &&
+      severity(this.payloadState) > severity(next)
+    ) {
+      next = this.payloadState;
+      reason = this.payloadReason || "";
     }
     return { state: next, reason };
   }

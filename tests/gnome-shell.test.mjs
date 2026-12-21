@@ -191,6 +191,26 @@ test("shell state selects the purple icon", async (t) => {
     "stato: viola, shell/subagent in esecuzione - 1 istanze opencode");
 });
 
+test("payload state drives the icon for sessions without a project (home)", async (t) => {
+  const clock = fakeClock();
+  t.after(() => clock.restore());
+  const { indicator, stateFile } = await loadExtension(t);
+  // home session (subagent): never an instance, still purple
+  writeState(stateFile, [], { state: "shell", reason: "subagent" });
+  GLib.runTimeouts();
+  assert.equal(indicator._state, "shell");
+  assert.match(indicator._icon.gicon.path, /icon-shell\.svg$/);
+  assert.equal(indicator._statusItem.label.text,
+    "stato: viola, shell/subagent in esecuzione - 0 istanze opencode");
+  assert.equal(indicator._projectsItem.label.text, "Istanze opencode (0)");
+
+  // a stale file (opencode closed) drops the reported state
+  clock.advance(26_000);
+  writeState(stateFile, [], { state: "shell", reason: "subagent", ts: Date.now() - 60_000 });
+  GLib.runTimeouts();
+  assert.equal(indicator._state, "idle");
+});
+
 test("a stale heartbeat lets the icon go back to idle", async (t) => {
   const clock = fakeClock();
   t.after(() => clock.restore());

@@ -596,6 +596,18 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
     }
 
     _poll() {
+        try {
+            this._pollUnsafe();
+        } catch (e) {
+            // A single bad tick (transient file/cache race) must never kill
+            // the 2s timer: an uncaught exception in a GLib timeout callback
+            // removes the source for good, freezing the indicator on stale
+            // labels (e.g. "Istanze opencode (0)") until the shell restarts.
+            logError('poll', e);
+        }
+    }
+
+    _pollUnsafe() {
         this._settings = Core.parseSettings(readJson(SETTINGS_FILE) || {});
         this._tier = readTier();
         const st = readStateFile();
