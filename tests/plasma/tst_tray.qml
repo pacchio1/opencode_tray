@@ -320,9 +320,12 @@ TestCase {
             ],
             active: { opencode: { search: "opencode/hy4-flash-free" },
                       openrouter: { search: "openrouter/tencent/hy4-flash" } },
+            sessions: { ses_1: { agent: "build", slot: "coding", bucket: "coding" } },
         };
+        controller.applyStateText(payload({ ts: Date.now() - 500, sid: "ses_1", activity: "modello" }));
         controller.applySlotUsageText(JSON.stringify(doc));
         compare(controller.slotUsageSummary(), "60% search/info · 35% coding · 5% code review");
+        compare(controller.view().instances[0], "proj - sta lavorando (coding · modello)");
         const buckets = controller.slotBuckets();
         compare(buckets.length, 3);
         compare(buckets[0].key, "search");

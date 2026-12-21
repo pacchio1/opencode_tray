@@ -60,27 +60,52 @@ U|search|search|1200|100               bucket, slot, token, % del bucket
 T|search|opencode|900|75               bucket, tier, token, % del bucket
 M|search|search|opencode|opencode/hy4-flash-free|500|42   top N per slot+tier
 S|opencode|search|opencode/hy4-flash-free                 valore attivo dello slot
+A|ses_1|build|coding|coding            sessione -> agente, slot, bucket (da session_v2)
 O|build|0                              agenti non mappati (diagnostica)
 ```
 
 Con `--out PATH` scrive anche il JSON cache letto dalle UI (atomico,
 `os.replace`): `{version, ts, status, total, buckets[{key,label,tokens,share,
 slots[],tiers{opencode,openrouter}{tokens,share,models[]}}], active{tier:{slot:
-model}}, other[]}`. DB assente/illeggibile → `status:"nodata"`, exit 0 (la UI
-mostra `n/d`).
+model}}, sessions{sid:{agent,slot,bucket}}, other[]}`. DB assente/illeggibile
+→ `status:"nodata"`, exit 0 (la UI mostra `n/d`).
 
 `set` valida `tier` (dir esistente), `slot` (file esistente nella dir del tier)
 e `model` (`provider/model-id`, niente spazi/newline, < 200 char), scrive il
 file in modo atomico e poi esegue `opencode reload` (come `oc-tier`); reload
 saltato con `--no-reload`.
 
+## Bucket corrente nelle Istanze opencode
+
+Per sapere cosa sta facendo ogni istanza, lo stesso `report` legge (sola
+lettura, stessa connessione) anche `session_v2(id, agent)`: per ogni sessione
+l'agente viene mappato allo slot con la mappa derivata da `opencode.jsonc` e
+poi al bucket (`search`, `coding`, `review`). La tabella mancante o
+illeggibile non è un errore: `sessions` resta vuoto. La mappa finisce nel JSON
+cache (`A|sid|agent|slot|bucket` nelle righe di `report`).
+
+Nelle UI (GNOME e KDE) ogni riga di `Istanze opencode` mostra i bucket distinti
+delle sessioni **vive e non idle** dell'istanza, in ordine di bucket, prima
+dell'attività: `proj - sta lavorando (coding · modello)`, con più bucket
+`proj - sta lavorando (coding, code review · modello)`. Senza sessione nota o
+senza bucket la riga resta com'era (`proj - sta lavorando (modello)`). Il
+plugin e il protocollo HTTP non cambiano: il dato arriva dalla cache del
+helper già refreshato in background, quindi nessuna attesa bloccante. Mentre il
+menu è aperto le righe delle istanze possono aggiornarsi, mentre i sottomenu
+dei bucket restano rinviati alla chiusura.
+
 ## UI
 
-GNOME (`extension.js`): voce `Modelli per slot: 60% search/info · 35% coding ·
-5% code review`; per bucket un sottomenu con: modello free attivo, modello
-OpenRouter attivo, separatore, fino a 2 candidati per tier (✓ sull'attivo).
-Il clic chiama `slot-usage.py set <tier> <slot-primario> <model>`; slot primario
-= `search`, `coding`, `review` (coding-fast/hard restano fallback non toccati).
+GNOME (`extension.js`): riga non interattiva `Modelli per slot: 60%
+search/info · 35% coding · 5% code review`, seguita da **tre sottomenu di
+primo livello** direttamente nel menu del tray: `search/info 60%`,
+`coding 35%`, `code review 5%`. Niente sottomenu annidati: GNOME Shell tiene
+un solo sottomenu aperto per menu top-level (`PopupMenu._setOpenedSubMenu`
+chiude il padre quando se ne apre uno interno). Ogni sottomenu contiene:
+modello free attivo, modello OpenRouter attivo, separatore, fino a 2 candidati
+per tier (✓ sull'attivo). Il clic chiama
+`slot-usage.py set <tier> <slot-primario> <model>`; slot primario = `search`,
+`coding`, `review` (coding-fast/hard restano fallback non toccati).
 
 KDE (`contents/lib/tray.mjs` + `contents/ui/*.qml`): stesse voci e stesse
 azioni; l'helper è copiato nel pacchetto da `plasma-applet/tools/stage.sh`.
@@ -90,7 +115,10 @@ Aggiornamento: la UI legge il JSON cache solo quando cambia la firma
 in background ogni 60 s (GNOME, max uno spawn ogni 5 s) / 30 s (KDE) e
 all'apertura del menu; i comandi sono avvolti da `timeout` (10 s report, 30 s
 set) e il DB usa `busy_timeout=2000`; nessuna attesa bloccante, mai >200 ms di
-blocco nel thread UI.
+blocco nel thread UI. I rebuild del menu ignorano il campo `ts` del cache e,
+mentre il menu è aperto, gli aggiornamenti dei dati restano in attesa e
+vengono applicati alla chiusura, così i sottomenu non vengono distrutti
+sotto il puntatore.
 
 ## Test
 

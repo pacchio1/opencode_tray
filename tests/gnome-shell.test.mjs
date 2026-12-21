@@ -303,6 +303,10 @@ const slotUsageFixture = () => ({
     opencode: { search: "opencode/hy4-flash-free" },
     openrouter: { search: "openrouter/tencent/hy4-flash" },
   },
+  sessions: {
+    ses_1: { agent: "build", slot: "coding", bucket: "coding" },
+    ses_2: { agent: "review", slot: "review", bucket: "review" },
+  },
   other: [],
 });
 
@@ -332,11 +336,15 @@ test("Modelli per slot: usage summary, bucket submenus and click -> slot set com
   // fresh cache: no new report spawn
   assert.equal(GLib.spawned.length, 0);
 
-  const subs = indicator._slotsItem.menu.items;
-  assert.deepEqual(subs.map((s) => s.label.text),
+  const buckets = ["search", "coding", "review"].map((key) => indicator._slotMenuItems[key]);
+  assert.deepEqual(buckets.map((s) => s.label.text),
     ["search/info 60%", "coding 35%", "code review 5%"]);
+  // one level only: bucket submenus are direct children of the tray menu
+  assert.equal(indicator.menu.items.filter((i) => i === indicator._slotsItem).length, 1);
+  assert.ok(indicator.menu.items.includes(buckets[0]));
+  assert.equal(indicator._slotsItem.menu, undefined);
 
-  const search = subs[0].menu.items;
+  const search = buckets[0].menu.items;
   assert.equal(search[0].label.text, "free OpenCode: hy4-flash-free");
   assert.equal(search[1].label.text, "OpenRouter: tencent/hy4-flash");
   assert.equal(search[2].label.text, ""); // separator
@@ -357,7 +365,7 @@ test("Modelli per slot: usage summary, bucket submenus and click -> slot set com
   assert.match(GLib.spawned[0], /report --out /);
 
   // click the active OpenRouter candidate: search slot of the openrouter tier
-  const codingIds = subs[1].menu.items;
+  const codingIds = buckets[1].menu.items;
   assert.equal(codingIds[0].label.text, "free OpenCode: non impostato");
   GLib.clearSpawned();
   candidates[2].activate();
@@ -365,7 +373,7 @@ test("Modelli per slot: usage summary, bucket submenus and click -> slot set com
   assert.match(GLib.spawned[0], /slot-usage\.py' set 'openrouter' 'search' 'openrouter\/tencent\/hy4-flash'/);
   // empty bucket: no candidates, nothing to click
   GLib.clearSpawned();
-  subs[2].menu.items[0].activate();
+  buckets[2].menu.items[0].activate();
   assert.equal(GLib.spawned.length, 0);
 
   // opening the menu forces a fresh report (at most one spawn every 5 s)
@@ -382,12 +390,78 @@ test("Modelli per slot: usage summary, bucket submenus and click -> slot set com
 
   // cache freshness uses mtime + size: rewriting the cache rebuilds the menu
   const old = JSON.parse(fs.readFileSync(cache, "utf8"));
-  old.total = 2000;
+  old.total = 2600;
   old.buckets[0].tokens = 1800;
   fs.writeFileSync(cache, JSON.stringify(old));
   GLib.runTimeouts();
   assert.equal(indicator._slotsItem.label.text,
-    "Modelli per slot: 90% search/info · 35% coding · 5% code review");
+    "Modelli per slot: 69% search/info · 27% coding · 4% code review");
+  assert.equal(buckets[0].label.text, "search/info 69%");
+});
+
+test("Modelli per slot: no rebuild for ts-only changes or while the menu is open", async (t) => {
+  const { indicator, home, configDir } = await loadExtension(t);
+  fs.mkdirSync(path.join(home, ".local", "share", "opencode"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".local", "share", "opencode", "opencode.db"), "");
+  fs.mkdirSync(path.join(home, ".config", "opencode", "routing"), { recursive: true });
+  const cache = path.join(configDir, "slot-usage.json");
+  fs.writeFileSync(cache, JSON.stringify(slotUsageFixture()));
+  GLib.runTimeouts();
+  const search = indicator._slotMenuItems.search;
+  const candidate = search.menu.items[3];
+
+  // report rewrites the cache with a new ts only: no rebuild, same objects
+  const raw = JSON.parse(fs.readFileSync(cache, "utf8"));
+  raw.ts = 9999999999999;
+  fs.writeFileSync(cache, JSON.stringify(raw, null, 2));
+  GLib.runTimeouts();
+  assert.equal(indicator._slotMenuItems.search, search);
+  assert.equal(indicator._slotMenuItems.search.menu.items[3], candidate);
+
+  // while the menu is open, changed numbers stay pending until it closes
+  indicator.menu.emit("open-state-changed", true);
+  const changed = slotUsageFixture();
+  changed.total = 2600;
+  changed.buckets[0].tokens = 1800;
+  fs.writeFileSync(cache, JSON.stringify(changed, null, 2));
+  GLib.runTimeouts();
+  assert.equal(indicator._slotsItem.label.text,
+    "Modelli per slot: 60% search/info · 35% coding · 5% code review");
+  assert.equal(indicator._slotMenuItems.search.menu.items[3], candidate);
+
+  indicator.menu.emit("open-state-changed", false);
+  assert.equal(indicator._slotsItem.label.text,
+    "Modelli per slot: 69% search/info · 27% coding · 4% code review");
+  assert.equal(indicator._slotMenuItems.search.label.text, "search/info 69%");
+  assert.notEqual(indicator._slotMenuItems.search.menu.items[3], candidate);
+});
+
+test("Istanze opencode: active session buckets come from the helper cache", async (t) => {
+  const { indicator, stateFile, configDir } = await loadExtension(t);
+  const cache = path.join(configDir, "slot-usage.json");
+  fs.writeFileSync(cache, JSON.stringify(slotUsageFixture()));
+  writeState(stateFile, [
+    sessionLine({ sid: "ses_1", project: "proj", cwd: "/work/proj", state: "working", activity: "modello" }),
+    sessionLine({ sid: "ses_2", project: "proj", cwd: "/work/proj", state: "shell", activity: "shell" }),
+  ]);
+  GLib.runTimeouts();
+  assert.equal(indicator._projectsItem.label.text, "Istanze opencode (1)");
+  assert.equal(indicator._projectsItem.menu.items[0].label.text,
+    "proj - sta lavorando (coding, code review \u00b7 modello) - 2 sessioni");
+
+  // while the menu is open the instance labels update live (same cache read)
+  indicator.menu.emit("open-state-changed", true);
+  const changed = slotUsageFixture();
+  changed.sessions = {
+    ses_1: { agent: "plan", slot: "search", bucket: "search" },
+    ses_2: { agent: "review", slot: "review", bucket: "review" },
+  };
+  fs.writeFileSync(cache, JSON.stringify(changed));
+  GLib.runTimeouts();
+  assert.equal(indicator._projectsItem.menu.items[0].label.text,
+    "proj - sta lavorando (search/info, code review \u00b7 modello) - 2 sessioni");
+  assert.equal(indicator._slotMenuPending, true);
+  indicator.menu.emit("open-state-changed", false);
 });
 
 test("Modelli per slot recovers from a broken cache without throwing", async (t) => {

@@ -174,6 +174,24 @@ def tokens_of(entry):
             to_int(cache.get("read")) + to_int(cache.get("write")))
 
 
+def read_sessions(con, agent_slots):
+    """session_v2(id, agent) -> {sid: {agent, slot, bucket}} (tabella opzionale)."""
+    sessions = {}
+    try:
+        rows = con.execute("SELECT id, agent FROM session_v2 ORDER BY id").fetchall()
+    except sqlite3.Error:
+        return sessions
+    for sid, agent in rows:
+        sid = str(sid or "").strip()
+        if not sid:
+            continue
+        agent = str(agent or "").strip()
+        slot = agent_slots.get(agent, "")
+        bucket = SLOT_BUCKET.get(slot, "")
+        sessions[sid] = {"agent": agent, "slot": slot, "bucket": bucket}
+    return sessions
+
+
 def read_db(path, agent_slots):
     """Aggrega i token per (bucket, slot, tier, modello) e per agente ignoto."""
     usage = {}
@@ -186,6 +204,7 @@ def read_db(path, agent_slots):
         con.execute("PRAGMA busy_timeout=2000")
         rows = con.execute(
             "SELECT data FROM session_message WHERE type='assistant'").fetchall()
+        sessions = read_sessions(con, agent_slots)
         con.close()
     except sqlite3.Error as exc:
         warn("DB illeggibile (%s): %s" % (path, exc))
@@ -210,7 +229,7 @@ def read_db(path, agent_slots):
         name = "%s/%s" % (tier, str(model.get("id") or "?"))
         key = (SLOT_BUCKET[slot], slot, tier, name)
         usage[key] = usage.get(key, 0) + tokens
-    return {"usage": usage, "other": other}
+    return {"usage": usage, "other": other, "sessions": sessions}
 
 
 def read_active(routing):
@@ -243,7 +262,7 @@ def read_current_tier(routing):
     return name if name in TIERS else ""
 
 
-def build_report(usage, other, active, top):
+def build_report(usage, other, active, top, sessions=None):
     """Struttura ordinata (bucket, slot, tier, modelli) + righe di output."""
     total = sum(usage.values())
     buckets = []
@@ -296,7 +315,17 @@ def build_report(usage, other, active, top):
                 "slots": per_slot,
             }
         buckets.append(bucket)
-    return {"total": total, "buckets": buckets, "other": other, "active": active}
+    return {
+        "total": total,
+        "buckets": buckets,
+        "other": other,
+        "active": active,
+        "sessions": sessions if isinstance(sessions, dict) else {},
+    }
+
+
+def pipe_safe(value):
+    return str(value or "").replace("|", " ").replace("\r", " ").replace("\n", " ").strip()
 
 
 def report_lines(report):
@@ -315,6 +344,10 @@ def report_lines(report):
         for slot, model in sorted(report["active"].get(tier, {}).items()):
             if model:
                 out.append("S|%s|%s|%s" % (tier, slot, model))
+    for sid, info in sorted((report.get("sessions") or {}).items()):
+        out.append("A|%s|%s|%s|%s" % (
+            pipe_safe(sid), pipe_safe(info.get("agent")),
+            pipe_safe(info.get("slot")), pipe_safe(info.get("bucket"))))
     for agent, tokens in sorted(report["other"].items(), key=lambda kv: (-kv[1], kv[0])):
         out.append("O|%s|%d" % (agent, tokens))
     return out
@@ -329,6 +362,7 @@ def report_json(report, db_path, status):
         "total": report["total"] if report else 0,
         "buckets": report["buckets"] if report else [],
         "active": report["active"] if report else {},
+        "sessions": report["sessions"] if report else {},
         "other": [{"agent": a, "tokens": n} for a, n in sorted(
             (report["other"] if report else {}).items(), key=lambda kv: (-kv[1], kv[0]))],
     }
@@ -433,7 +467,7 @@ def main(argv):
     active = read_active(args.routing)
     db = read_db(args.db, agent_slots)
     status = "ok" if db else "nodata"
-    report = build_report(db["usage"], db["other"], active, top) if db else None
+    report = build_report(db["usage"], db["other"], active, top, db.get("sessions")) if db else None
 
     for line in report_lines(report) if report else ["# nodata"]:
         print(line)

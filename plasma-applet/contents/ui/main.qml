@@ -207,6 +207,8 @@ PlasmoidItem {
                     root.controller.applySlotUsageText(text);
                     root.slotUsageLine = root.controller.slotUsageSummary();
                     root.slotBuckets = root.controller.slotBuckets();
+                    // the instance labels also use the session -> bucket map
+                    root.refreshView(root.controller.view());
                 });
             });
         });

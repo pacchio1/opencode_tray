@@ -257,7 +257,7 @@ export class TrayController {
       statusLine: "stato: " + Core.stateLabel(agg.state) + " - " + this.model.liveCount() + " istanze opencode",
       costLine: "opencode: ca. " + Core.money(this.model.displayCost()),
       timeLine: Core.timingLabel(this.model.timing),
-      instances: instances.map((inst) => this.model.instanceLabel(inst)),
+      instances: instances.map((inst) => this.model.instanceLabel(inst, this.slotUsage)),
     };
   }
 

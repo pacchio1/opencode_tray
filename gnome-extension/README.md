@@ -54,13 +54,22 @@ switches it through `~/.local/bin/oc-tier <next>` when present (symlink +
 `opencode reload`), otherwise flips the symlink and runs `opencode reload`.
 When the routing layout is missing it shows "non configurato" and does nothing.
 
-The **Modelli per slot** submenu shows how the local OpenCode history (token
+The **Modelli per slot** section shows a non-interactive summary line followed
+by three first-level submenus with how the local OpenCode history (token
 usage of every assistant message in `~/.local/share/opencode/opencode.db`,
 read-only) splits across the three routing buckets: `search/info`, `coding`
 (`coding`, `coding-fast`, `coding-hard`) and `code review` (`review`,
-`review-final`). The agent -> slot map is derived from
+`review-final`). The submenus stay directly under the tray menu because GNOME
+Shell closes the parent when a nested submenu opens; that is also why cache
+updates are applied only when the menu closes.
+The agent -> slot map is derived from
 `~/.config/opencode/opencode.jsonc` (`"{file:routing/active/<slot>}"`).
-Every bucket opens a submenu with the active free/OpenRouter model and the 2
+The same report reads `session_v2(id, agent)` from the DB and caches
+`sid -> {agent, slot, bucket}`: each row of **Istanze opencode** appends the
+buckets of its live, non-idle sessions before the activity, for example
+`proj - sta lavorando (coding · modello)`. While the menu is open the instance
+labels can refresh; only the bucket submenus wait for the menu to close.
+Every bucket submenu shows the active free/OpenRouter model and the 2
 most used models per tier; clicking one runs
 `tools/slot-usage.py set <tier> <slot> <model>`, which writes only the slot
 file and runs `opencode reload` (like `oc-tier`). The report runs in the

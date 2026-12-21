@@ -57,7 +57,7 @@ Left-click the icon for the menu:
 | `status: …` | current state + number of active instances |
 | `opencode: ca. …$` | estimated cost (what you would pay if the model were not free) |
 | `tempo: …` | share of time: thinking / shell commands / edits (waiting time excluded; tiny slices show `<1%`) |
-| `OpenCode instances (N)` | live non-idle projects only; per-project cost is in Cost info |
+| `OpenCode instances (N)` | live non-idle projects only, with the active routing bucket (`search/info`, `coding`, `code review`) of their live sessions; per-project cost is in Cost info |
 | `Reset cost count` | restart cost counting from zero |
 | `Cost info` | window: cost per project/model, today/7-day totals, weekly/monthly projection |
 | `Tier modelli: …` | toggles OpenCode routing between free OpenCode (`opencode`) and OpenRouter (`openrouter`), via `~/.config/opencode/routing/active`; disabled if the routing layout is missing |

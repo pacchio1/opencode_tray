@@ -669,15 +669,18 @@ export class TrayModel {
     return list;
   }
 
-  instanceLabel(inst) {
+  instanceLabel(inst, usage = null) {
     const name = inst.name || "?";
-    let detail = "";
+    const parts = [];
+    const slots = instanceSlotText(inst, usage);
+    if (slots) parts.push(slots);
     // per attesa/crediti esauriti conta il MOTIVO (chi fa la domanda), non
     // l'attivita' in corso: stessa regola della tray Windows
     const state = normalizeState(inst.state);
-    if ((state === "attention" || state === "quota") && inst.reason) detail = ` (${inst.reason})`;
-    else if (inst.activity) detail = ` (${inst.activity})`;
-    else if (inst.reason) detail = ` (${inst.reason})`;
+    if ((state === "attention" || state === "quota") && inst.reason) parts.push(inst.reason);
+    else if (inst.activity) parts.push(inst.activity);
+    else if (inst.reason) parts.push(inst.reason);
+    const detail = parts.length > 0 ? ` (${parts.join(" · ")})` : "";
     let sessions = 0;
     for (const s of inst.sessions.values()) if (s.live) sessions++;
     const extra = sessions > 1 ? ` - ${sessions} sessioni` : "";
@@ -927,8 +930,52 @@ export function emptySlotUsage() {
     total: 0,
     buckets: [],
     active: { opencode: {}, openrouter: {} },
+    sessions: {},
     other: [],
   };
+}
+
+function slotBucketKnown(key) {
+  for (const b of SLOT_BUCKETS) if (b.key === key) return true;
+  return false;
+}
+
+function normalizeSessionMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const sid of Object.keys(raw)) {
+    if (!sid) continue;
+    const s = raw[sid];
+    if (!s || typeof s !== "object") continue;
+    const bucket = String(s.bucket ?? "");
+    out[sid] = {
+      agent: String(s.agent ?? ""),
+      slot: String(s.slot ?? ""),
+      bucket: slotBucketKnown(bucket) ? bucket : "",
+    };
+  }
+  return out;
+}
+
+// Distinct buckets of the live, non-idle sessions of an instance, in bucket
+// order: "coding" / "coding, code review". Empty when the helper cache has no
+// agent for those sessions (the label then stays unchanged).
+export function instanceSlotText(inst, usage) {
+  const u = usage && usage.status === "ok" ? usage : null;
+  if (!u || !inst || !inst.sessions) return "";
+  const seen = {};
+  for (const sess of inst.sessions.values()) {
+    if (!sess || !sess.live) continue;
+    if (normalizeState(sess.state) === "idle") continue;
+    const info = u.sessions ? u.sessions[sess.sid] : null;
+    const bucket = info && info.bucket ? String(info.bucket) : "";
+    if (slotBucketKnown(bucket)) seen[bucket] = true;
+  }
+  const labels = [];
+  for (const def of SLOT_BUCKETS) {
+    if (seen[def.key]) labels.push(def.label);
+  }
+  return labels.join(", ");
 }
 
 function normalizeSlots(list) {
@@ -1009,6 +1056,7 @@ export function readSlotUsage(obj) {
     total: Number(o.total) || 0,
     buckets,
     active,
+    sessions: normalizeSessionMap(o.sessions),
     other: Array.isArray(o.other) ? o.other : [],
   };
 }
@@ -1017,6 +1065,7 @@ export function readSlotUsage(obj) {
 export function parseSlotUsageLines(text) {
   const buckets = {};
   const active = { opencode: {}, openrouter: {} };
+  const sessions = {};
   const other = [];
   let total = 0;
   let seen = false;
@@ -1070,6 +1119,13 @@ export function parseSlotUsageLines(text) {
     } else if (f[0] === "S") {
       const tier = String(f[1] ?? "");
       if (active[tier]) active[tier][String(f[2] ?? "")] = String(f[3] ?? "");
+    } else if (f[0] === "A") {
+      const sid = String(f[1] ?? "");
+      if (sid) sessions[sid] = {
+        agent: String(f[2] ?? ""),
+        slot: String(f[3] ?? ""),
+        bucket: String(f[4] ?? ""),
+      };
     } else if (f[0] === "O") {
       other.push({ agent: String(f[1] ?? ""), tokens: Number(f[2]) || 0 });
     }
@@ -1085,7 +1141,7 @@ export function parseSlotUsageLines(text) {
     }
     out.push(b);
   }
-  return readSlotUsage({ status: "ok", total, buckets: out, active, other });
+  return readSlotUsage({ status: "ok", total, buckets: out, active, sessions, other });
 }
 
 // "60% search/info · 35% coding · 5% code review" (or "n/d").

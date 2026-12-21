@@ -105,6 +105,10 @@ def main(dest):
     con.execute(
         "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER,"
         " time_created INTEGER, time_updated INTEGER, data TEXT)")
+    con.execute("CREATE TABLE session_v2 (id TEXT, agent TEXT)")
+    for sid, agent in (("ses-1", "build"), ("ses-2", "review"),
+                       ("ses-3", "plan"), ("ses-4", "unknown-agent")):
+        con.execute("INSERT INTO session_v2 VALUES (?,?)", (sid, agent))
     for index, (agent, provider, model, tokens) in enumerate(MESSAGES):
         payload = {
             "agent": agent,

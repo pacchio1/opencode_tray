@@ -334,19 +334,38 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         });
         this.menu.addMenuItem(this._tierItem);
 
-        // "Modelli per slot": usage share per bucket from the local OpenCode
-        // history, with the 2 most used models per tier as clickable choices.
-        this._slotsItem = new PopupMenu.PopupSubMenuMenuItem('Modelli per slot: n/d');
+        // "Modelli per slot": non-interactive header with the usage summary,
+        // followed by one first-level submenu per bucket. GNOME Shell keeps a
+        // single open submenu per top-level menu (PopupMenu._setOpenedSubMenu
+        // closes the parent when a nested submenu opens), so the bucket menus
+        // must stay directly under the tray menu.
+        this._slotsItem = new PopupMenu.PopupMenuItem('Modelli per slot: n/d', {reactive: false});
         this.menu.addMenuItem(this._slotsItem);
+        this._slotMenuItems = {};
+        for (const def of Core.SLOT_BUCKETS) {
+            const sub = new PopupMenu.PopupSubMenuMenuItem(`${def.label} 0%`);
+            this.menu.addMenuItem(sub);
+            this._slotMenuItems[def.key] = sub;
+        }
+        this._slotUsage = Core.emptySlotUsage();
         this._slotUsageKey = '';
+        this._slotUsageStamp = '';
+        this._slotMenuPending = false;
+        this._menuOpen = false;
         this._slotUsageSpawnAt = 0;
         this._slotUsageLogged = false;
         // Recompute the usage every time the menu is opened (fresh numbers,
         // no blocking: the helper runs in background and the poll updates).
+        // While the menu is open, cache updates are deferred to close so a
+        // rebuild never destroys the submenu the user is navigating.
         if (typeof this.menu.connect === 'function') {
             this.menu.connect('open-state-changed', (_menu, open) => {
-                if (!open) return;
-                this._refreshSlotUsage(true);
+                this._menuOpen = !!open;
+                if (open) {
+                    this._refreshSlotUsage(true);
+                    return;
+                }
+                if (this._slotMenuPending) this._buildSlotMenu(true);
             });
         }
 
@@ -478,18 +497,32 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         }
     }
 
-    _buildSlotMenu() {
+    _buildSlotMenu(force) {
         const stamp = fileCacheStamp(SLOT_USAGE_FILE);
-        const key = stamp ? stamp.sig : '';
-        if (key === this._slotUsageKey) return;
-        this._slotUsageKey = key;
+        const stampKey = stamp ? stamp.sig : '';
+        if (!force && stampKey === this._slotUsageStamp) return;
+        this._slotUsageStamp = stampKey;
         const raw = stamp ? (readJson(SLOT_USAGE_FILE) || {}) : {};
 
+        // The cache carries a fresh `ts` on every report: compare the
+        // normalized usage only, so identical numbers never rebuild the menu.
         const usage = Core.readSlotUsage(raw);
+        this._slotUsage = usage;
+        const usageKey = JSON.stringify(usage);
+        if (!force && usageKey === this._slotUsageKey) return;
+        if (this._menuOpen) {
+            this._slotMenuPending = true;
+            return;
+        }
+        this._slotMenuPending = false;
+        this._slotUsageKey = usageKey;
+
         this._slotsItem.label.text = `Modelli per slot: ${Core.slotUsageSummary(usage)}`;
-        this._slotsItem.menu.removeAll();
         for (const bucket of Core.slotBucketsView(usage)) {
-            const sub = new PopupMenu.PopupSubMenuMenuItem(`${bucket.label} ${bucket.share}`);
+            const sub = this._slotMenuItems[bucket.key];
+            if (!sub) continue;
+            sub.label.text = `${bucket.label} ${bucket.share}`;
+            sub.menu.removeAll();
             for (const row of bucket.rows) {
                 sub.menu.addMenuItem(new PopupMenu.PopupMenuItem(
                     `${row.tierLabel}: ${row.activeLabel}`, {reactive: false}));
@@ -507,7 +540,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
                     sub.menu.addMenuItem(it);
                 }
             }
-            this._slotsItem.menu.addMenuItem(sub);
         }
     }
 
@@ -586,9 +618,11 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         const agg = this._model.recompute(
             Date.now(), this._settings.heartbeatTimeoutSec);
         this._applyAggregate(agg.state, agg.reason);
-        this._refreshMenu();
         this._refreshSlotUsage(false);
+        // Here before the menu refresh: the instance labels use the slot
+        // cache (the active bucket per live session) read by _buildSlotMenu.
         this._buildSlotMenu();
+        this._refreshMenu();
     }
 
     _applyAggregate(state, reason) {
@@ -677,7 +711,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         for (const inst of list) {
             this._projectsItem.menu.addMenuItem(
                 new PopupMenu.PopupMenuItem(
-                    this._model.instanceLabel(inst), {reactive: false}));
+                    this._model.instanceLabel(inst, this._slotUsage), {reactive: false}));
         }
     }
 

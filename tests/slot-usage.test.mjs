@@ -57,6 +57,10 @@ test("report: 60/35/5 bucket shares, top-2 per tier and active slots", { skip: !
 
   // unmapped agents stay out of the buckets and are reported apart
   assert.ok(lines.includes("O|unknown-agent|999"));
+  assert.ok(lines.includes("A|ses-1|build|coding|coding"));
+  assert.ok(lines.includes("A|ses-2|review|review|review"));
+  assert.ok(lines.includes("A|ses-3|plan|search|search"));
+  assert.ok(lines.includes("A|ses-4|unknown-agent||"));
   assert.ok(lines.includes("S|opencode|search|opencode/hy4-flash-free"));
   assert.ok(lines.includes("S|openrouter|search|openrouter/tencent/hy4-flash"));
   assert.equal(fs.statSync(f.db).mtimeMs, dbBefore, "report must not write the DB");
@@ -68,6 +72,11 @@ test("report: 60/35/5 bucket shares, top-2 per tier and active slots", { skip: !
   assert.equal(Core.slotUsageSummary(fromJson), "60% search/info · 35% coding · 5% code review");
   assert.equal(Core.slotUsageSummary(fromLines), Core.slotUsageSummary(fromJson));
   assert.deepEqual(Core.slotBucketsView(fromJson), Core.slotBucketsView(fromLines));
+  assert.equal(fromJson.sessions["ses-1"].bucket, "coding");
+  assert.equal(fromJson.sessions["ses-2"].slot, "review");
+  assert.equal(fromJson.sessions["ses-3"].bucket, "search");
+  assert.equal(fromJson.sessions["ses-4"].bucket, "");
+  assert.deepEqual(fromLines.sessions, fromJson.sessions);
 });
 
 test("agent -> slot mapping is derived from opencode.jsonc, not hardcoded", { skip: !hasPython }, () => {
@@ -126,7 +135,26 @@ test("missing database -> nodata, never an exception", { skip: !hasPython }, () 
   assert.equal(res.stdout.trim(), "# nodata");
   const json = JSON.parse(fs.readFileSync(f.out, "utf8"));
   assert.equal(json.status, "nodata");
+  assert.deepEqual(json.sessions, {});
   const usage = Core.readSlotUsage(json);
   assert.equal(Core.slotUsageSummary(usage), "n/d");
   assert.deepEqual(Core.slotBucketsView(usage).map((b) => b.share), ["0%", "0%", "0%"]);
+  assert.deepEqual(usage.sessions, {});
+});
+
+test("missing session_v2 table -> report still works with no sessions", { skip: !hasPython }, () => {
+  const f = fixture();
+  execFileSync("python3", [
+    "-c",
+    "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('drop table session_v2'); c.commit()",
+    f.db,
+  ], { stdio: "pipe" });
+  const res = runHelper([
+    "report", "--db", f.db, "--config", f.config, "--routing", f.routing, "--out", f.out,
+  ]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(res.stdout.includes("B|search|1200|60"));
+  const json = JSON.parse(fs.readFileSync(f.out, "utf8"));
+  assert.equal(json.status, "ok");
+  assert.deepEqual(json.sessions, {});
 });

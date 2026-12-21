@@ -511,6 +511,61 @@ test("slot usage without data is n/d and never throws", () => {
   })), "n/d");
 });
 
+test("slot usage sessions map normalizes and rejects unknown buckets", () => {
+  const u = Core.readSlotUsage({
+    status: "ok", total: 10, buckets: [],
+    sessions: {
+      s1: { agent: "build", slot: "coding", bucket: "coding" },
+      s2: { agent: "x", slot: "y", bucket: "bogus" },
+    },
+  });
+  assert.equal(u.sessions.s1.agent, "build");
+  assert.equal(u.sessions.s1.slot, "coding");
+  assert.equal(u.sessions.s1.bucket, "coding");
+  assert.equal(u.sessions.s2.bucket, "");
+  const lines = Core.parseSlotUsageLines([
+    "# slot-usage v1",
+    "B|search|10|100",
+    "A|s1|build|coding|coding",
+  ].join("\n"));
+  assert.equal(lines.sessions.s1.bucket, "coding");
+});
+
+test("instance label shows the live session buckets from the slot cache", () => {
+  const t = new Core.TrayModel();
+  t.applyUpdate(payload([
+    sessionLine({ sid: "s1", project: "proj", cwd: "/w/proj", state: "working", activity: "modello" }),
+    sessionLine({ sid: "s2", project: "proj", cwd: "/w/proj", state: "shell", activity: "shell" }),
+  ]), NOW);
+  t.recompute(NOW, 25);
+  const [inst] = t.instanceList();
+  assert.equal(t.instanceLabel(inst), "proj - sta lavorando (modello) - 2 sessioni");
+
+  const usage = Core.readSlotUsage({
+    status: "ok", total: 100, buckets: [],
+    sessions: {
+      s1: { agent: "build", slot: "coding", bucket: "coding" },
+      s2: { agent: "plan", slot: "search", bucket: "search" },
+    },
+  });
+  assert.equal(Core.instanceSlotText(inst, usage), "search/info, coding");
+  assert.equal(t.instanceLabel(inst, usage),
+    "proj - sta lavorando (search/info, coding \u00b7 modello) - 2 sessioni");
+
+  // an idle session does not contribute its bucket; a missing one is ignored
+  t.applyUpdate(payload([
+    sessionLine({ sid: "s1", project: "proj", cwd: "/w/proj", state: "working", activity: "modello" }),
+    sessionLine({ sid: "s2", project: "proj", cwd: "/w/proj", state: "idle", activity: "" }),
+    sessionLine({ sid: "s3", project: "proj", cwd: "/w/proj", state: "idle", activity: "" }),
+  ]), NOW + 1000);
+  t.recompute(NOW + 1000, 25);
+  const [inst2] = t.instanceList();
+  assert.equal(t.instanceLabel(inst2, usage),
+    "proj - sta lavorando (coding \u00b7 modello) - 3 sessioni");
+  assert.equal(t.instanceLabel(inst2, Core.emptySlotUsage()),
+    "proj - sta lavorando (modello) - 3 sessioni");
+});
+
 test("slot helpers: labels, primary slots and short model names", () => {
   assert.equal(Core.slotBucketLabel("search"), "search/info");
   assert.equal(Core.slotBucketLabel("coding"), "coding");
