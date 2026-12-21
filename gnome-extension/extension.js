@@ -446,20 +446,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         }
     }
 
-    _setSlot(tier, slot, model) {
-        if (!tier || !slot || !model) return;
-        try {
-            const helper = shellQuote(this._ext.path + '/tools/slot-usage.py');
-            GLib.spawn_command_line_async(
-                `timeout 30s python3 ${helper} set ${shellQuote(tier)} ${shellQuote(slot)} ${shellQuote(model)}` +
-                ` && timeout 10s python3 ${helper} report --out ${shellQuote(SLOT_USAGE_FILE)}`);
-            this._slotUsageSpawnAt = Date.now();
-            appendLog(`slot ${slot} (${tier}) -> ${model}`);
-        } catch (e) {
-            logError('slot set', e);
-        }
-    }
-
     _buildSlotMenu(force) {
         const stamp = fileCacheStamp(SLOT_USAGE_FILE);
         const stampKey = stamp ? stamp.sig : '';
@@ -489,16 +475,6 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
             for (const row of bucket.rows) {
                 sub.menu.addMenuItem(new PopupMenu.PopupMenuItem(
                     `${row.tierLabel}: ${row.activeLabel}`, {reactive: false}));
-            }
-            sub.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-            for (const row of bucket.rows) {
-                for (const cand of row.candidates) {
-                    const it = new PopupMenu.PopupMenuItem(
-                        `${row.tierLabel}: ${cand.label} (${cand.share})`);
-                    it.connect('activate',
-                        () => this._setSlot(row.tier, bucket.primary, cand.model));
-                    sub.menu.addMenuItem(it);
-                }
             }
         }
     }

@@ -75,10 +75,10 @@ The same report reads `session_v2(id, agent, model)` from the DB and caches
 buckets of its live, non-idle sessions before the activity, for example
 `proj - sta lavorando (coding · modello)`. While the menu is open the instance
 labels can refresh; only the bucket submenus wait for the menu to close.
-Every bucket submenu shows the active free/OpenRouter model and the 2
-most used models per tier; clicking one runs
-`tools/slot-usage.py set <tier> <slot> <model>`, which writes only the slot
-file and runs `opencode reload` (like `oc-tier`). The report runs in the
+Every bucket submenu shows only the active model per tier (free OpenCode,
+OpenRouter, complete free) as plain lines. The
+`tools/slot-usage.py set <tier> <slot> <model>` command (writes only the slot
+file and runs `opencode reload`, like `oc-tier`) remains available from the CLI. The report runs in the
 background with a 10 s timeout (`tools/slot-usage.py report --out ~/.config/opencode-tray/slot-usage.json`,
 every 60 s and each time the menu opens), the cache is re-read only when its
 mtime+size changes, and the shell is never blocked (>200 ms); with no database or no routing layout the row

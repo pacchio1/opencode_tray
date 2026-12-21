@@ -92,9 +92,8 @@ To reload the widget after a change: `kquitapp6 plasmashell && kstart plasmashel
 
 The **Modelli per slot** section has the same content as GNOME: usage share of
 `search`, `coding` and `code review` from the local OpenCode history, and
-per bucket the active model per tier as plain lines (no check mark) plus up to
-2 alternative candidates, never repeating the active model (click =
-writes `routing/<tier>/<slot>` + `opencode reload`). It uses the shared
+per bucket only the active model per tier as plain lines (no check mark, no
+clickable alternatives). It uses the shared
 `contents/scripts/slot-usage.py` staged by `tools/stage.sh` and the JSON cache
 `~/.config/opencode-tray/slot-usage.json`. The cache also carries the
 `sid -> {agent, slot, bucket}` map from `session_v2` (actual model first when

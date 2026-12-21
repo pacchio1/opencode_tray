@@ -74,7 +74,6 @@ PlasmoidItem {
         slotBuckets: root.slotBuckets
 
         onTierSetRequested: function (tier) { root.setTier(tier); }
-        onSlotModelRequested: function (tier, slot, model) { root.setSlotModel(tier, slot, model); }
         onOptionChanged: function (key, value) { root.setOption(key, value); }
         onExitRequested: root.exitApplet()
     }
@@ -208,14 +207,6 @@ PlasmoidItem {
                     root.refreshView(root.controller.view());
                 });
             });
-        });
-    }
-
-    function setSlotModel(tier, slot, model) {
-        if (!root.controller) return;
-        io.run(root.controller.slotSetCommand(root.slotUsageScript(), tier, slot, model), function () {
-            root.lastSlotUsageAt = 0;
-            root.refreshSlotUsage();
         });
     }
 

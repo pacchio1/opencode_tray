@@ -330,7 +330,7 @@ const slotUsageFixture = () => ({
   other: [],
 });
 
-test("Modelli per slot: usage summary, bucket submenus and click -> slot set command", async (t) => {
+test("Modelli per slot: usage summary and bucket submenus with the active model per tier", async (t) => {
   const { indicator, home, configDir } = await loadExtension(t);
 
   // without local OpenCode data: n/d and nothing spawned
@@ -372,35 +372,22 @@ test("Modelli per slot: usage summary, bucket submenus and click -> slot set com
   assert.equal(items.indexOf(indicator._projectsItem), items.indexOf(indicator._slotsItem) + 4);
 
   const search = buckets[0].menu.items;
+  // only the 3 default lines: active model per tier, no separator, no
+  // alternative candidates (nothing clickable)
+  assert.equal(search.length, 3);
   assert.equal(search[0].label.text, "free OpenCode: hy4-flash-free");
   assert.equal(search[1].label.text, "OpenRouter: tencent/hy4-flash");
   assert.equal(search[2].label.text, "complete free: subq-savant-1.4-free");
-  assert.equal(search[3].label.text, ""); // separator
-  const candidates = search.slice(4);
-  // the active models are plain lines above: only the alternatives are listed
-  assert.deepEqual(candidates.map((c) => c.label.text), [
-    "free OpenCode: minimax-m3.1-flash-free (25%)",
-    "OpenRouter: z-ai/glm-5.3-flash (8%)",
-  ]);
-  assert.deepEqual(candidates.map((c) => c.ornament), [0, 0]);
+  assert.deepEqual(search.map((c) => c.ornament), [0, 0, 0]);
+  GLib.clearSpawned();
+  for (const item of search) item.activate();
+  assert.equal(GLib.spawned.length, 0);
 
-  // click the free candidate: writes the search slot of the free tier
-  candidates[0].activate();
-  assert.equal(GLib.spawned.length, 1);
-  assert.match(GLib.spawned[0], /^timeout 30s python3 /);
-  assert.match(GLib.spawned[0], /slot-usage\.py' set 'opencode' 'search' 'opencode\/minimax-m3\.1-flash-free'/);
-  assert.match(GLib.spawned[0], /report --out /);
-
-  // click the OpenRouter candidate: search slot of the openrouter tier
   const codingIds = buckets[1].menu.items;
   assert.equal(codingIds[0].label.text, "free OpenCode: non impostato");
+  // empty bucket: still the 3 plain lines, nothing to click
   GLib.clearSpawned();
-  candidates[1].activate();
-  assert.equal(GLib.spawned.length, 1);
-  assert.match(GLib.spawned[0], /slot-usage\.py' set 'openrouter' 'search' 'openrouter\/z-ai\/glm-5\.3-flash'/);
-  // empty bucket: no candidates, nothing to click
-  GLib.clearSpawned();
-  buckets[2].menu.items[0].activate();
+  for (const item of buckets[2].menu.items) item.activate();
   assert.equal(GLib.spawned.length, 0);
 
   // opening the menu forces a fresh report (at most one spawn every 5 s)
@@ -435,7 +422,7 @@ test("Modelli per slot: no rebuild for ts-only changes or while the menu is open
   fs.writeFileSync(cache, JSON.stringify(slotUsageFixture()));
   GLib.runTimeouts();
   const search = indicator._slotMenuItems.search;
-  const candidate = search.menu.items[4];
+  const activeLine = search.menu.items[2];
 
   // report rewrites the cache with a new ts only: no rebuild, same objects
   const raw = JSON.parse(fs.readFileSync(cache, "utf8"));
@@ -443,7 +430,7 @@ test("Modelli per slot: no rebuild for ts-only changes or while the menu is open
   fs.writeFileSync(cache, JSON.stringify(raw, null, 2));
   GLib.runTimeouts();
   assert.equal(indicator._slotMenuItems.search, search);
-  assert.equal(indicator._slotMenuItems.search.menu.items[4], candidate);
+  assert.equal(indicator._slotMenuItems.search.menu.items[2], activeLine);
 
   // while the menu is open, changed numbers stay pending until it closes
   indicator.menu.emit("open-state-changed", true);
@@ -454,13 +441,13 @@ test("Modelli per slot: no rebuild for ts-only changes or while the menu is open
   GLib.runTimeouts();
   assert.equal(indicator._slotsItem.label.text,
     "Modelli per slot: 60% search · 35% coding · 5% code review");
-  assert.equal(indicator._slotMenuItems.search.menu.items[4], candidate);
+  assert.equal(indicator._slotMenuItems.search.menu.items[2], activeLine);
 
   indicator.menu.emit("open-state-changed", false);
   assert.equal(indicator._slotsItem.label.text,
     "Modelli per slot: 69% search · 27% coding · 4% code review");
   assert.equal(indicator._slotMenuItems.search.label.text, "search 69%");
-  assert.notEqual(indicator._slotMenuItems.search.menu.items[4], candidate);
+  assert.notEqual(indicator._slotMenuItems.search.menu.items[2], activeLine);
 });
 
 test("Istanze opencode: active session buckets come from the helper cache", async (t) => {

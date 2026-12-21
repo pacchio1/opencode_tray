@@ -35,7 +35,6 @@ PlasmaExtras.Representation {
     property string expandedBucket: ""
 
     signal tierSetRequested(string tier)
-    signal slotModelRequested(string tier, string slot, string model)
     signal optionChanged(string key, bool value)
     signal exitRequested()
 
@@ -95,16 +94,6 @@ PlasmaExtras.Representation {
                         text: modelData
                         opacity: 0.8
                         elide: Text.ElideRight
-                    }
-                }
-                Repeater {
-                    model: full.expandedBucket === modelData.key ? modelData.choices : []
-                    delegate: PlasmaComponents3.Button {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        text: modelData.label
-                        onClicked: full.slotModelRequested(
-                            modelData.tier, modelData.slot, modelData.model)
                     }
                 }
             }
