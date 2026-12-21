@@ -33,6 +33,7 @@ PlasmoidItem {
     property string tier: ""
     property string tierLabel: "non configurato"
     property bool tierAvailable: false
+    property var tierOptions: []
     property string slotUsageLine: "n/d"
     property var slotBuckets: []
     property string slotUsageStamp: ""
@@ -68,10 +69,11 @@ PlasmoidItem {
         tier: root.tier
         tierLabel: root.tierLabel
         tierAvailable: root.tierAvailable
+        tierOptions: root.tierOptions
         slotUsageLine: root.slotUsageLine
         slotBuckets: root.slotBuckets
 
-        onTierToggleRequested: function (freeTier) { root.toggleTier(freeTier); }
+        onTierSetRequested: function (tier) { root.setTier(tier); }
         onSlotModelRequested: function (tier, slot, model) { root.setSlotModel(tier, slot, model); }
         onOptionChanged: function (key, value) { root.setOption(key, value); }
         onExitRequested: root.exitApplet()
@@ -129,6 +131,7 @@ PlasmoidItem {
     function initAfterHome() {
         root.paths = Tray.trayPaths(root.home, ({}));
         root.controller = new Tray.TrayController({ homeDir: root.home, paths: root.paths });
+        root.tierOptions = root.controller.tierOptions();
         root.refreshTier();
         readText(root.paths.settingsFile, function (text) {
             root.controller.loadSettingsText(text);
@@ -160,9 +163,9 @@ PlasmoidItem {
         root.instanceLabels = view.instances;
     }
 
-    // Routing tier (free OpenCode <-> OpenRouter): symlink target under
-    // ~/.config/opencode/routing/active. Refreshed on init and every poll so
-    // a switch made from the terminal (oc-tier) is reflected too.
+    // Routing tier (free OpenCode / OpenRouter / complete free): symlink
+    // target under ~/.config/opencode/routing/active. Refreshed on init and
+    // every poll so a switch made from the terminal (oc-tier) is reflected too.
     function refreshTier() {
         if (!root.controller) return;
         io.run(root.controller.tierReadCommand(), function (text) {
@@ -173,11 +176,10 @@ PlasmoidItem {
         });
     }
 
-    function toggleTier(freeTier) {
-        if (!root.controller || !root.controller.tierConfigured()) return;
-        if (root.controller.tier === "opencode" && freeTier) return;
-        if (root.controller.tier === "openrouter" && !freeTier) return;
-        io.run(root.controller.tierToggleCommand(), function () {
+    function setTier(tier) {
+        if (!root.controller || !tier) return;
+        if (root.controller.tier === tier) return;
+        io.run(root.controller.tierSetCommand(tier), function () {
             root.refreshTier();
         });
     }

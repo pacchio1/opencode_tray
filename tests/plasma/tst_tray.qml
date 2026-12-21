@@ -207,29 +207,34 @@ TestCase {
         compare(controller.tier, "");
         compare(controller.tierConfigured(), false);
         compare(controller.tierLabel(), "non configurato");
-        compare(controller.tierToggleCommand(), "true");
+        compare(controller.tierOptions().length, 3);
+        compare(controller.tierOptions()[2].tier, "free");
+        compare(controller.tierOptions()[2].label, "complete free");
+        compare(controller.tierSetCommand("bogus"), "true");
 
         controller.applyTierText("/home/user/.config/opencode/routing/opencode\n");
         compare(controller.tier, "opencode");
         compare(controller.tierConfigured(), true);
         compare(controller.tierLabel(), "free OpenCode");
-        let cmd = controller.tierToggleCommand();
+        let cmd = controller.tierSetCommand("openrouter");
         verify(cmd.indexOf("/home/user/.local/bin/oc-tier") !== -1);
         verify(cmd.indexOf("'openrouter'") !== -1);
         verify(cmd.indexOf("ln -sfn") !== -1);
         verify(cmd.indexOf("opencode reload") !== -1);
 
-        controller.applyTierText("openrouter");
-        compare(controller.tierLabel(), "OpenRouter");
-        cmd = controller.tierToggleCommand();
+        controller.applyTierText("free");
+        compare(controller.tier, "free");
+        compare(controller.tierLabel(), "complete free");
+        cmd = controller.tierSetCommand("opencode");
         verify(cmd.indexOf("'opencode'") !== -1);
     }
 
-    function test_tier_toggle_executes_oc_tier_and_flips_symlink() {
+    function test_tier_set_executes_oc_tier_and_flips_symlink() {
         const home = "/tmp/opencode-tray-tier-test";
         const setup = "rm -rf " + home + " && mkdir -p " +
             home + "/.config/opencode/routing/opencode " +
             home + "/.config/opencode/routing/openrouter " +
+            home + "/.config/opencode/routing/free " +
             home + "/.local/bin && ln -s opencode " +
             home + "/.config/opencode/routing/active";
         let ready = false;
@@ -256,9 +261,9 @@ TestCase {
         compare(controller.tier, "opencode");
         compare(controller.tierLabel(), "free OpenCode");
 
-        let toggled = false;
-        io.run(controller.tierToggleCommand(), function () { toggled = true; });
-        tryVerify(function () { return toggled; }, 3000);
+        let switched = false;
+        io.run(controller.tierSetCommand("openrouter"), function () { switched = true; });
+        tryVerify(function () { return switched; }, 3000);
         let called = null;
         io.run(Tray.readCommand(home + "/called"), function (text) { called = text; });
         tryVerify(function () { return called !== null; }, 3000);
@@ -271,13 +276,13 @@ TestCase {
         compare(controller.tier, "openrouter");
         compare(controller.tierLabel(), "OpenRouter");
 
-        let toggledBack = false;
-        io.run(controller.tierToggleCommand(), function () { toggledBack = true; });
-        tryVerify(function () { return toggledBack; }, 3000);
-        let calledBack = null;
-        io.run(Tray.readCommand(home + "/called"), function (text) { calledBack = text; });
-        tryVerify(function () { return calledBack !== null; }, 3000);
-        compare(calledBack, "opencode");
+        let switchedFree = false;
+        io.run(controller.tierSetCommand("free"), function () { switchedFree = true; });
+        tryVerify(function () { return switchedFree; }, 3000);
+        let calledFree = null;
+        io.run(Tray.readCommand(home + "/called"), function (text) { calledFree = text; });
+        tryVerify(function () { return calledFree !== null; }, 3000);
+        compare(calledFree, "free");
 
         io.run("rm -rf " + home);
     }
@@ -331,6 +336,8 @@ TestCase {
         compare(buckets[0].key, "search");
         compare(buckets[0].share, "60%");
         compare(buckets[0].activeLines[0], "free OpenCode: hy4-flash-free");
+        compare(buckets[0].activeLines.length, 3);
+        compare(buckets[0].activeLines[2], "complete free: non impostato");
         compare(buckets[0].choices.length, 1);
         compare(buckets[0].choices[0].label, "free OpenCode: minimax-m3.1-flash-free (25%)");
         compare(buckets[0].choices[0].tier, "opencode");

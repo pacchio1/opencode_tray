@@ -62,17 +62,17 @@ export function readTierCommand(activeTierLink) {
   return "bash -c " + shellQuote("readlink " + shellQuote(activeTierLink) + " 2>/dev/null || true");
 }
 
-// Switches the OpenCode routing tier: free OpenCode <-> OpenRouter.
+// Switches the OpenCode routing tier (free OpenCode / OpenRouter / complete free).
 // Uses ~/.local/bin/oc-tier (symlink + opencode reload) when executable;
 // otherwise flips the symlink itself and calls `opencode reload`.
-export function toggleTierCommand(paths, currentTier) {
-  const next = Core.nextTier(currentTier);
-  if (!next) return "true";
-  const nextDir = paths.routingDir + "/" + next;
+export function setTierCommand(paths, tier) {
+  const target = Core.tierFromLink(tier);
+  if (!target) return "true";
+  const nextDir = paths.routingDir + "/" + target;
   const inner = [
     `[ -d ${shellQuote(nextDir)} ] || exit 1;`,
-    `if [ -x ${shellQuote(paths.ocTierScript)} ]; then ${shellQuote(paths.ocTierScript)} ${shellQuote(next)};`,
-    `else ln -sfn ${shellQuote(next)} ${shellQuote(paths.activeTierLink)} &&`,
+    `if [ -x ${shellQuote(paths.ocTierScript)} ]; then ${shellQuote(paths.ocTierScript)} ${shellQuote(target)};`,
+    `else ln -sfn ${shellQuote(target)} ${shellQuote(paths.activeTierLink)} &&`,
     `(command -v opencode >/dev/null 2>&1 && opencode reload || true); fi`,
   ].join(" ");
   return "bash -c " + shellQuote(inner);
@@ -154,14 +154,14 @@ export class TrayController {
     }
   }
 
-  // Routing tier from the active symlink raw text (free OpenCode <-> OpenRouter).
+  // Routing tier from the active symlink raw text.
   applyTierText(text) {
     this.tier = Core.tierFromLink(text);
     return this.tier;
   }
 
   tierConfigured() {
-    return this.tier === Core.TIER_FREE || this.tier === Core.TIER_OPENROUTER;
+    return !!Core.tierFromLink(this.tier);
   }
 
   tierLabel() {
@@ -172,8 +172,15 @@ export class TrayController {
     return readTierCommand(this.paths.activeTierLink);
   }
 
-  tierToggleCommand() {
-    return toggleTierCommand(this.paths, this.tier);
+  // One entry per selectable tier, already labeled for the radio group.
+  tierOptions() {
+    const out = [];
+    for (const tier of Core.ROUTING_TIERS) out.push({tier, label: Core.tierLabel(tier)});
+    return out;
+  }
+
+  tierSetCommand(tier) {
+    return setTierCommand(this.paths, tier);
   }
 
   // "Modelli per slot": usage share per bucket + clickable model choices.

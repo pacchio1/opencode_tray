@@ -247,40 +247,51 @@ test("panel position is applied at enable and can be changed live", async (t) =>
   assert.equal(indicator._posItems.right.ornament, 0); // NONE
 });
 
-test("routing tier switch reads the active symlink and toggles free <-> OpenRouter", async (t) => {
+test("routing tier menu reads the active symlink and switches between the three tiers", async (t) => {
   const { indicator, home } = await loadExtension(t);
   const routing = path.join(home, ".config", "opencode", "routing");
 
-  // no routing layout: menu reports unconfigured and toggling does nothing
+  // no routing layout: menu reports unconfigured and selecting does nothing
   assert.equal(indicator._tierItem.label.text, "Tier modelli: non configurato");
-  indicator._tierItem.toggle(true);
+  indicator._tierItems.free.activate();
   assert.equal(GLib.spawned.length, 0);
 
-  fs.mkdirSync(path.join(routing, "opencode"), { recursive: true });
-  fs.mkdirSync(path.join(routing, "openrouter"), { recursive: true });
+  for (const tier of ["opencode", "openrouter", "free"])
+    fs.mkdirSync(path.join(routing, tier), { recursive: true });
   fs.symlinkSync("opencode", path.join(routing, "active"));
   GLib.runTimeouts();
   assert.equal(indicator._tierItem.label.text, "Tier modelli: free OpenCode");
-  assert.equal(indicator._tierItem.state, true);
+  assert.equal(indicator._tierItems.opencode.ornament, 1); // CHECK
+  assert.equal(indicator._tierItems.openrouter.ornament, 0); // NONE
+  assert.equal(indicator._tierItems.free.ornament, 0);
 
-  // switching off asks for OpenRouter through oc-tier (or the symlink fallback)
-  indicator._tierItem.toggle(false);
+  // selecting another tier asks oc-tier for exactly that tier
+  indicator._tierItems.openrouter.activate();
   assert.equal(GLib.spawned.length, 1);
   assert.match(GLib.spawned[0], /oc-tier/);
-  assert.match(GLib.spawned[0], /openrouter/);
+  assert.match(GLib.spawned[0], /'openrouter'/);
 
   // oc-tier updated the symlink; next poll reflects it
   fs.unlinkSync(path.join(routing, "active"));
   fs.symlinkSync("openrouter", path.join(routing, "active"));
   GLib.runTimeouts();
   assert.equal(indicator._tierItem.label.text, "Tier modelli: OpenRouter");
-  assert.equal(indicator._tierItem.state, false);
+  assert.equal(indicator._tierItems.openrouter.ornament, 1);
+  assert.equal(indicator._tierItems.opencode.ornament, 0);
 
-  indicator._tierItem.toggle(true);
+  indicator._tierItems.free.activate();
   assert.equal(GLib.spawned.length, 2);
   assert.match(GLib.spawned[1], /oc-tier/);
-  assert.match(GLib.spawned[1], /opencode/);
-  assert.doesNotMatch(GLib.spawned[1], /openrouter/);
+  assert.match(GLib.spawned[1], /'free'/);
+
+  fs.unlinkSync(path.join(routing, "active"));
+  fs.symlinkSync("free", path.join(routing, "active"));
+  GLib.runTimeouts();
+  assert.equal(indicator._tierItem.label.text, "Tier modelli: complete free");
+  assert.equal(indicator._tierItems.free.ornament, 1);
+  // selecting the active tier is a no-op
+  indicator._tierItems.free.activate();
+  assert.equal(GLib.spawned.length, 2);
 });
 
 const slotUsageFixture = () => ({
@@ -310,6 +321,7 @@ const slotUsageFixture = () => ({
   active: {
     opencode: { search: "opencode/hy4-flash-free" },
     openrouter: { search: "openrouter/tencent/hy4-flash" },
+    free: { search: "opencode/subq-savant-1.4-free" },
   },
   sessions: {
     ses_1: { agent: "build", slot: "coding", bucket: "coding" },
@@ -362,8 +374,9 @@ test("Modelli per slot: usage summary, bucket submenus and click -> slot set com
   const search = buckets[0].menu.items;
   assert.equal(search[0].label.text, "free OpenCode: hy4-flash-free");
   assert.equal(search[1].label.text, "OpenRouter: tencent/hy4-flash");
-  assert.equal(search[2].label.text, ""); // separator
-  const candidates = search.slice(3);
+  assert.equal(search[2].label.text, "complete free: subq-savant-1.4-free");
+  assert.equal(search[3].label.text, ""); // separator
+  const candidates = search.slice(4);
   // the active models are plain lines above: only the alternatives are listed
   assert.deepEqual(candidates.map((c) => c.label.text), [
     "free OpenCode: minimax-m3.1-flash-free (25%)",
@@ -422,7 +435,7 @@ test("Modelli per slot: no rebuild for ts-only changes or while the menu is open
   fs.writeFileSync(cache, JSON.stringify(slotUsageFixture()));
   GLib.runTimeouts();
   const search = indicator._slotMenuItems.search;
-  const candidate = search.menu.items[3];
+  const candidate = search.menu.items[4];
 
   // report rewrites the cache with a new ts only: no rebuild, same objects
   const raw = JSON.parse(fs.readFileSync(cache, "utf8"));
@@ -430,7 +443,7 @@ test("Modelli per slot: no rebuild for ts-only changes or while the menu is open
   fs.writeFileSync(cache, JSON.stringify(raw, null, 2));
   GLib.runTimeouts();
   assert.equal(indicator._slotMenuItems.search, search);
-  assert.equal(indicator._slotMenuItems.search.menu.items[3], candidate);
+  assert.equal(indicator._slotMenuItems.search.menu.items[4], candidate);
 
   // while the menu is open, changed numbers stay pending until it closes
   indicator.menu.emit("open-state-changed", true);
@@ -441,13 +454,13 @@ test("Modelli per slot: no rebuild for ts-only changes or while the menu is open
   GLib.runTimeouts();
   assert.equal(indicator._slotsItem.label.text,
     "Modelli per slot: 60% search · 35% coding · 5% code review");
-  assert.equal(indicator._slotMenuItems.search.menu.items[3], candidate);
+  assert.equal(indicator._slotMenuItems.search.menu.items[4], candidate);
 
   indicator.menu.emit("open-state-changed", false);
   assert.equal(indicator._slotsItem.label.text,
     "Modelli per slot: 69% search · 27% coding · 4% code review");
   assert.equal(indicator._slotMenuItems.search.label.text, "search 69%");
-  assert.notEqual(indicator._slotMenuItems.search.menu.items[3], candidate);
+  assert.notEqual(indicator._slotMenuItems.search.menu.items[4], candidate);
 });
 
 test("Istanze opencode: active session buckets come from the helper cache", async (t) => {

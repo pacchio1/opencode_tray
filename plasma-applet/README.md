@@ -46,15 +46,16 @@ Blinking is intentionally not implemented (fixed colour), as on GNOME.
 The **Exit** popup entry removes the widget from the panel
 (`Plasmoid.internalAction("remove")`); it does not uninstall anything.
 
-## Routing tier toggle
+## Routing tier
 
-The **Tier modelli** switch in the popup toggles the OpenCode model routing
-tier: ON = free OpenCode (`opencode/*-free`), OFF = OpenRouter. It reads the
-symlink `~/.config/opencode/routing/active` (target `opencode` or
-`openrouter`) and switches it by running `~/.local/bin/oc-tier <next>` when
-present (symlink + `opencode reload`), otherwise it flips the symlink itself
-and runs `opencode reload`. If the routing layout is missing the switch is
-disabled; the applet never edits model lists or providers.
+The **Tier modelli** radio entries in the popup select the OpenCode model
+routing tier: free OpenCode (`opencode/*-free`), OpenRouter or complete free (a
+mix of free OpenCode and OpenRouter `:free` models). The applet reads the
+symlink `~/.config/opencode/routing/active` (target `opencode`, `openrouter` or
+`free`) and switches it by running `~/.local/bin/oc-tier <tier>` when present
+(symlink + `opencode reload`), otherwise it flips the symlink itself and runs
+`opencode reload`. If the routing layout is missing the entries are disabled;
+the applet never edits model lists or providers.
 
 ## Files written
 

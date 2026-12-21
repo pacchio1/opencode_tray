@@ -47,9 +47,14 @@ export const SEVERITY = Object.freeze({
 // ------------------------------------------------------------ routing tier
 
 // OpenCode routing tier set by the symlink ~/.config/opencode/routing/active.
-// "opencode" = free models (-free), "openrouter" = user's OpenRouter models.
-export const TIER_FREE = "opencode";
+// "opencode" = free models (-free), "openrouter" = user's OpenRouter models,
+// "free" = complete free (free OpenCode + OpenRouter :free models).
+export const TIER_OPENCODE = "opencode";
 export const TIER_OPENROUTER = "openrouter";
+export const TIER_COMPLETE_FREE = "free";
+export const ROUTING_TIERS = Object.freeze([
+  TIER_OPENCODE, TIER_OPENROUTER, TIER_COMPLETE_FREE,
+]);
 
 // Accepts the raw readlink output (absolute or relative target) and returns
 // the known tier name, or "" when the link is missing/unrelated.
@@ -57,20 +62,21 @@ export function tierFromLink(text) {
   const clean = String(text || "").trim().replace(/\/+$/, "");
   if (!clean) return "";
   const part = clean.substring(clean.lastIndexOf("/") + 1);
-  return part === TIER_FREE || part === TIER_OPENROUTER ? part : "";
+  return ROUTING_TIERS.indexOf(part) >= 0 ? part : "";
 }
 
+// Next tier in the menu order (rotation helper, the UI selects directly).
 export function nextTier(tier) {
   const current = tierFromLink(tier);
-  if (current === TIER_FREE) return TIER_OPENROUTER;
-  if (current === TIER_OPENROUTER) return TIER_FREE;
-  return "";
+  if (!current) return "";
+  return ROUTING_TIERS[(ROUTING_TIERS.indexOf(current) + 1) % ROUTING_TIERS.length];
 }
 
 export function tierLabel(tier) {
   const current = tierFromLink(tier);
-  if (current === TIER_FREE) return "free OpenCode";
+  if (current === TIER_OPENCODE) return "free OpenCode";
   if (current === TIER_OPENROUTER) return "OpenRouter";
+  if (current === TIER_COMPLETE_FREE) return "complete free";
   return "non configurato";
 }
 
@@ -944,11 +950,16 @@ export const SLOT_BUCKETS = Object.freeze([
   Object.freeze({ key: "review", label: "code review", slots: Object.freeze(["review", "review-final"]) }),
 ]);
 
-export const SLOT_TIERS = Object.freeze(["opencode", "openrouter"]);
+// Origin of the models in the usage history: the routing profile "free" is a
+// mix of both providers, so it has no usage tier of its own.
+export const PROVIDER_TIERS = Object.freeze(["opencode", "openrouter"]);
+// Every routing tier shown in the slot view, complete free included.
+export const SLOT_TIERS = Object.freeze(PROVIDER_TIERS.concat(["free"]));
 
 export function slotTierLabel(tier) {
   if (tier === "opencode") return "free OpenCode";
   if (tier === "openrouter") return "OpenRouter";
+  if (tier === "free") return "complete free";
   return "non configurato";
 }
 
@@ -971,7 +982,7 @@ export function normalizeSlotModel(model) {
 // "openrouter/tencent/hy4-flash" -> "tencent/hy4-flash".
 export function shortModel(model) {
   const s = normalizeSlotModel(model);
-  for (const tier of SLOT_TIERS) {
+  for (const tier of PROVIDER_TIERS) {
     if (s.indexOf(tier + "/") === 0) return s.substring(tier.length + 1);
   }
   return s;
@@ -989,12 +1000,26 @@ export function slotPrimarySlot(key) {
   return "";
 }
 
+// Active model per routing tier, empty at first.
+function emptyActiveMap() {
+  const out = {};
+  for (const tier of SLOT_TIERS) out[tier] = {};
+  return out;
+}
+
+// Per-tier usage stats (tokens + models) initialized for every routing tier.
+function emptyTierStats() {
+  const out = {};
+  for (const tier of SLOT_TIERS) out[tier] = { tokens: 0, models: [] };
+  return out;
+}
+
 export function emptySlotUsage() {
   return {
     status: "nodata",
     total: 0,
     buckets: [],
-    active: { opencode: {}, openrouter: {} },
+    active: emptyActiveMap(),
     sessions: {},
     other: [],
   };
@@ -1132,7 +1157,7 @@ export function readSlotUsage(obj) {
     });
   }
 
-  const active = { opencode: {}, openrouter: {} };
+  const active = emptyActiveMap();
   for (const tier of SLOT_TIERS) {
     const src = (o.active && o.active[tier]) || {};
     for (const slot of Object.keys(src)) active[tier][slot] = String(src[slot] ?? "");
@@ -1151,7 +1176,7 @@ export function readSlotUsage(obj) {
 // Pipe lines from `slot-usage.py report` -> same normalized view.
 export function parseSlotUsageLines(text) {
   const buckets = {};
-  const active = { opencode: {}, openrouter: {} };
+  const active = emptyActiveMap();
   const sessions = {};
   const other = [];
   let total = 0;
@@ -1174,7 +1199,7 @@ export function parseSlotUsageLines(text) {
       primary,
       tokens: 0,
       slots: [],
-      tiers: { opencode: { tokens: 0, models: [] }, openrouter: { tokens: 0, models: [] } },
+      tiers: emptyTierStats(),
       models: [],
     };
     buckets[name] = rec;
@@ -1255,7 +1280,7 @@ export function slotBucketView(usage, key) {
       primary: def.slots[0],
       tokens: 0,
       slots: [],
-      tiers: { opencode: { tokens: 0, models: [] }, openrouter: { tokens: 0, models: [] } },
+      tiers: emptyTierStats(),
     };
   }
 

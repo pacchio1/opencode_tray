@@ -2,8 +2,9 @@
 
 /goal Il tray (GNOME + KDE) mostra nel menu la sezione "Modelli per slot" con la
 percentuale d'uso reale dei bucket **search**, **coding**, **code review**
-(dallo storico locale di OpenCode) e, per ogni bucket, un sottomenu con i 2
-modelli più usati per tier (free OpenCode / OpenRouter); il clic su un modello
+(dallo storico locale di OpenCode) e, per ogni bucket, un sottomenu con il
+modello attivo dei tre tier di routing (free OpenCode / OpenRouter / complete
+free) e i 2 modelli più usati per i due tier provider; il clic su un modello
 scrive lo slot di routing del tier corrispondente e ricarica OpenCode.
 
 ## Fonte dati (schema VERIFICATO, non ipotizzato)
@@ -76,7 +77,7 @@ O|build|0                              agenti non mappati (diagnostica)
 Con `--out PATH` scrive anche il JSON cache letto dalle UI (atomico,
 `os.replace`): `{version, ts, status, total, buckets[{key,label,tokens,share,
 slots[],tiers{opencode,openrouter}{tokens,share,models[]}}], active{tier:{slot:
-model}}, sessions{sid:{agent,slot,bucket}}, other[]}`. DB assente/illeggibile
+model}} (tier: opencode, openrouter, free), sessions{sid:{agent,slot,bucket}}, other[]}`. DB assente/illeggibile
 → `status:"nodata"`, exit 0 (la UI mostra `n/d`).
 
 `set` valida `tier` (dir esistente), `slot` (file esistente nella dir del tier)
@@ -153,9 +154,10 @@ direttamente nel menu del tray: `search 60%`, `coding 35%`,
 `code review 5%`. Niente sottomenu annidati: GNOME Shell tiene
 un solo sottomenu aperto per menu top-level (`PopupMenu._setOpenedSubMenu`
 chiude il padre quando se ne apre uno interno). Ogni sottomenu contiene:
-modello free attivo, modello OpenRouter attivo (righe non interattive, senza
-spunta) e, dopo un separatore, fino a 2 candidati alternativi per tier: il
-modello attivo non è mai ripetuto come candidato. Il clic chiama
+modello free OpenCode attivo, modello OpenRouter attivo e modello complete
+free attivo (righe non interattive, senza spunta) e, dopo un separatore, fino
+a 2 candidati alternativi per i tier provider: il modello attivo non è mai
+ripetuto come candidato. Il clic chiama
 `slot-usage.py set <tier> <slot-primario> <model>`; slot primario = `search`,
 `coding`, `review` (coding-fast/hard restano fallback non toccati).
 

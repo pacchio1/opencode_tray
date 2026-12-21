@@ -6,6 +6,7 @@
  */
 
 import QtQuick
+import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.extras as PlasmaExtras
@@ -28,11 +29,12 @@ PlasmaExtras.Representation {
     property string tier
     property string tierLabel
     property bool tierAvailable
+    property var tierOptions: []
     property string slotUsageLine: "n/d"
     property var slotBuckets: []
     property string expandedBucket: ""
 
-    signal tierToggleRequested(bool freeTier)
+    signal tierSetRequested(string tier)
     signal slotModelRequested(string tier, string slot, string model)
     signal optionChanged(string key, bool value)
     signal exitRequested()
@@ -143,13 +145,22 @@ PlasmaExtras.Representation {
         }
 
         // --- options (same switches as the other trays) ---
-        // Routing tier: checked = free OpenCode tier, unchecked = OpenRouter.
-        PlasmaComponents3.Switch {
+        // Routing tier: single choice (radio), the active one is checked.
+        PlasmaComponents3.Label {
             Layout.fillWidth: true
             text: "Tier modelli: " + full.tierLabel
-            checked: full.tier === "opencode"
-            enabled: full.tierAvailable
-            onToggled: full.tierToggleRequested(checked)
+            font.bold: true
+        }
+        Repeater {
+            model: full.tierOptions
+            delegate: QQC2.RadioButton {
+                required property var modelData
+                Layout.fillWidth: true
+                text: modelData.label
+                checked: full.tier === modelData.tier
+                enabled: full.tierAvailable
+                onClicked: full.tierSetRequested(modelData.tier)
+            }
         }
         PlasmaComponents3.Switch {
             text: "Popup di notifica"

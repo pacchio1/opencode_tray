@@ -2,8 +2,8 @@
 """make-slot-usage-db.py - fixture DB for the slot-usage tests.
 
 Creates a throwaway OpenCode-like SQLite database, an opencode.jsonc with the
-agent -> slot references and a routing/ layout with both tiers, so the tests
-never touch the real ~/.local/share/opencode data.
+agent -> slot references and a routing/ layout with every routing tier, so the
+tests never touch the real ~/.local/share/opencode data.
 
     python3 tests/tools/make-slot-usage-db.py <dest-dir>
 
@@ -48,6 +48,14 @@ ACTIVE = {
         "review": "openrouter/moonshotai/kimi-k3.1-pro",
         "review-final": "openrouter/deepseek/deepseek-v4.1-flash-1214",
         "search": "openrouter/tencent/hy4-flash",
+    },
+    "free": {
+        "coding": "opencode/subq-savant-1.4-free",
+        "coding-fast": "opencode/nemotron-3.5-lightning-free",
+        "coding-hard": "openrouter/z-ai/glm-5.3:free",
+        "review": "openrouter/z-ai/glm-5.3:free",
+        "review-final": "opencode/deepseek-v4.1-flash-free",
+        "search": "opencode/nemotron-3.5-lightning-free",
     },
 }
 

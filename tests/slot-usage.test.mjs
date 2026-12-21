@@ -63,10 +63,12 @@ test("report: 60/35/5 bucket shares, top-2 per tier and active slots", { skip: !
   assert.ok(lines.includes("A|ses-4|unknown-agent||"));
   assert.ok(lines.includes("S|opencode|search|opencode/hy4-flash-free"));
   assert.ok(lines.includes("S|openrouter|search|openrouter/tencent/hy4-flash"));
+  assert.ok(lines.includes("S|free|search|opencode/nemotron-3.5-lightning-free"));
   assert.equal(fs.statSync(f.db).mtimeMs, dbBefore, "report must not write the DB");
 
   // JSON cache and pipe lines normalize to the very same view
   const json = JSON.parse(fs.readFileSync(f.out, "utf8"));
+  assert.equal(json.active.free.search, "opencode/nemotron-3.5-lightning-free");
   const fromJson = Core.readSlotUsage(json);
   const fromLines = Core.parseSlotUsageLines(res.stdout);
   assert.equal(Core.slotUsageSummary(fromJson), "60% search · 35% coding · 5% code review");
@@ -85,6 +87,8 @@ test("actual model wins over the agent when routing maps it to one bucket", { sk
   // review-final in the default fixture, where the agent decides).
   fs.writeFileSync(path.join(f.routing, "opencode", "coding"), "opencode/mimo-v2.6-flash-free\n");
   fs.writeFileSync(path.join(f.routing, "opencode", "review-final"), "opencode/subq-savant-1.4-free\n");
+  // the complete-free profile must not change the historical attribution
+  fs.writeFileSync(path.join(f.routing, "free", "coding"), "opencode/hy4-flash-free\n");
   const res = runHelper([
     "report", "--db", f.db, "--config", f.config, "--routing", f.routing, "--out", f.out,
   ]);
@@ -136,6 +140,15 @@ test("set: writes only the chosen slot file and validates its arguments", { skip
   assert.equal(fs.readFileSync(otherTier, "utf8"), "openrouter/tencent/hy4-flash\n");
   assert.equal(fs.readFileSync(otherSlot, "utf8"), "opencode/hy4-flash-free\n");
 
+  // the complete-free profile is a writable tier too, isolated from the others
+  const freeSlot = path.join(f.routing, "free", "search");
+  const okFree = runHelper([
+    "set", "free", "search", "opencode/subq-savant-1.4-free", "--routing", f.routing, "--no-reload",
+  ]);
+  assert.equal(okFree.status, 0, okFree.stderr);
+  assert.equal(fs.readFileSync(freeSlot, "utf8"), "opencode/subq-savant-1.4-free\n");
+  assert.equal(fs.readFileSync(target, "utf8"), "opencode/mimo-v2.6-flash-free\n");
+
   // invalid inputs: exit 2, file untouched
   for (const bad of [
     ["set", "opencode", "search", "bad model", "--routing", f.routing, "--no-reload"],
@@ -149,6 +162,7 @@ test("set: writes only the chosen slot file and validates its arguments", { skip
 
   const after = runHelper(["report", "--db", f.db, "--config", f.config, "--routing", f.routing]);
   assert.ok(after.stdout.includes("S|opencode|search|opencode/mimo-v2.6-flash-free"));
+  assert.ok(after.stdout.includes("S|free|search|opencode/subq-savant-1.4-free"));
 });
 
 test("missing database -> nodata, never an exception", { skip: !hasPython }, () => {

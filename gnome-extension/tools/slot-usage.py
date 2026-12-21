@@ -45,7 +45,12 @@ for _key, _label, _slots in BUCKETS:
     for _slot in _slots:
         SLOT_BUCKET[_slot] = _key
 
-TIERS = ("opencode", "openrouter")
+# Tier di routing: cartelle sotto routing/ e target ammessi per il symlink
+# active. "free" è il profilo complete free (modelli free OpenCode + OpenRouter
+# :free): non è un provider, i suoi modelli arrivano da opencode o openrouter.
+ROUTING_TIERS = ("opencode", "openrouter", "free")
+# Origine del provider usata per attribuire i token dello storico.
+PROVIDER_TIERS = ("opencode", "openrouter")
 
 # "build": {  ->  agente corrente; la riga model che segue decide lo slot.
 AGENT_RE = re.compile(r'^\s*"([A-Za-z0-9_.@-]+)"\s*:\s*\{')
@@ -181,7 +186,7 @@ def model_slot_map(active):
     index = {}
     if not isinstance(active, dict):
         return index
-    for tier in TIERS:
+    for tier in PROVIDER_TIERS:
         slots = active.get(tier) if isinstance(active.get(tier), dict) else {}
         for slot, model in slots.items():
             if slot not in SLOT_BUCKET:
@@ -307,7 +312,7 @@ def read_db(path, agent_slots, active=None):
 
 def read_active(routing):
     active = {}
-    for tier in TIERS:
+    for tier in ROUTING_TIERS:
         slots = {}
         tier_dir = os.path.join(routing, tier)
         try:
@@ -332,7 +337,7 @@ def read_current_tier(routing):
         return ""
     target = target.rstrip("/")
     name = target.rsplit("/", 1)[-1]
-    return name if name in TIERS else ""
+    return name if name in ROUTING_TIERS else ""
 
 
 def build_report(usage, other, active, top, sessions=None):
@@ -364,7 +369,7 @@ def build_report(usage, other, active, top, sessions=None):
             "tiers": {},
             "models": [],
         }
-        for tier in TIERS:
+        for tier in PROVIDER_TIERS:
             tier_total = tier_tokens.get(tier, 0)
             per_slot = []
             for slot in slots:
@@ -407,13 +412,13 @@ def report_lines(report):
         out.append("B|%s|%d|%d" % (bucket["key"], bucket["tokens"], bucket["share"]))
         for s in bucket["slots"]:
             out.append("U|%s|%s|%d|%d" % (bucket["key"], s["slot"], s["tokens"], s["share"]))
-        for tier in TIERS:
+        for tier in PROVIDER_TIERS:
             t = bucket["tiers"][tier]
             out.append("T|%s|%s|%d|%d" % (bucket["key"], tier, t["tokens"], t["share"]))
         for m in bucket["models"]:
             out.append("M|%s|%s|%s|%s|%d|%d" % (
                 bucket["key"], m["slot"], m["tier"], m["model"], m["tokens"], m["share"]))
-    for tier in TIERS:
+    for tier in ROUTING_TIERS:
         for slot, model in sorted(report["active"].get(tier, {}).items()):
             if model:
                 out.append("S|%s|%s|%s" % (tier, slot, model))
@@ -462,7 +467,7 @@ def write_json(path, doc):
 # --------------------------------------------------------------------- set
 
 def write_slot(routing, tier, slot, model):
-    if tier not in TIERS:
+    if tier not in ROUTING_TIERS:
         warn("tier sconosciuto: %s" % tier)
         return False
     if not MODEL_VALUE_RE.match(model or "") or " " in model or "\n" in model:

@@ -439,14 +439,19 @@ test("state labels use the same wording as the Windows menu", () => {
 test("routing tier helpers normalize the active symlink target", () => {
   assert.equal(Core.tierFromLink("opencode\n"), "opencode");
   assert.equal(Core.tierFromLink("/home/user/.config/opencode/routing/openrouter"), "openrouter");
+  assert.equal(Core.tierFromLink("free"), "free");
+  assert.equal(Core.tierFromLink("/home/user/.config/opencode/routing/free/"), "free");
   assert.equal(Core.tierFromLink("opencode/"), "opencode");
   assert.equal(Core.tierFromLink(""), "");
   assert.equal(Core.tierFromLink("other"), "");
+  assert.deepEqual([...Core.ROUTING_TIERS], ["opencode", "openrouter", "free"]);
   assert.equal(Core.nextTier("opencode"), "openrouter");
-  assert.equal(Core.nextTier("openrouter"), "opencode");
+  assert.equal(Core.nextTier("openrouter"), "free");
+  assert.equal(Core.nextTier("free"), "opencode");
   assert.equal(Core.nextTier(""), "");
   assert.equal(Core.tierLabel("opencode"), "free OpenCode");
   assert.equal(Core.tierLabel("openrouter"), "OpenRouter");
+  assert.equal(Core.tierLabel("free"), "complete free");
   assert.equal(Core.tierLabel(""), "non configurato");
 });
 
@@ -471,8 +476,12 @@ test("slot usage summary uses bucket order and <1% for tiny shares", () => {
   assert.equal(view.rows[0].candidates.length, 0);
   assert.equal(view.rows[1].tierLabel, "OpenRouter");
   assert.equal(view.rows[1].activeLabel, "non impostato");
+  assert.equal(view.rows[2].tierLabel, "complete free");
+  assert.equal(view.rows[2].activeLabel, "non impostato");
+  assert.equal(Core.slotTierLabel("free"), "complete free");
   assert.deepEqual(view.activeLines,
-    ["free OpenCode: hy4-flash-free", "OpenRouter: non impostato"]);
+    ["free OpenCode: hy4-flash-free", "OpenRouter: non impostato",
+      "complete free: non impostato"]);
   assert.deepEqual(view.choices, []);
 });
 

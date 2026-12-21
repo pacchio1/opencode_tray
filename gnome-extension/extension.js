@@ -126,9 +126,9 @@ function appendLog(message) {
     }
 }
 
-// --- OpenCode routing tier (free OpenCode <-> OpenRouter) ---
-// Reads ~/.config/opencode/routing/active (symlink to "opencode" or
-// "openrouter", as maintained by oc-tier). Empty when not configured.
+// --- OpenCode routing tier (free OpenCode / OpenRouter / complete free) ---
+// Reads ~/.config/opencode/routing/active (symlink to "opencode",
+// "openrouter" or "free", as maintained by oc-tier). Empty when not configured.
 function routingPaths() {
     const home = GLib.get_home_dir();
     const routingDir = home + '/.config/opencode/routing';
@@ -184,26 +184,26 @@ function readTier() {
     }
 }
 
-function toggleTier(current) {
-    const next = Core.nextTier(current);
-    if (!next) return;
+function setTier(tier) {
+    const target = Core.tierFromLink(tier);
+    if (!target) return;
     const paths = routingPaths();
-    const nextDir = paths.routingDir + '/' + next;
+    const nextDir = paths.routingDir + '/' + target;
     if (!Gio.File.new_for_path(nextDir).query_exists(null)) {
         appendLog(`tier modelli: manca ${nextDir}`);
         return;
     }
     const inner = [
         `[ -d ${shellQuote(nextDir)} ] || exit 1;`,
-        `if [ -x ${shellQuote(paths.ocTierScript)} ]; then ${shellQuote(paths.ocTierScript)} ${shellQuote(next)};`,
-        `else ln -sfn ${shellQuote(next)} ${shellQuote(paths.activeLink)} &&`,
+        `if [ -x ${shellQuote(paths.ocTierScript)} ]; then ${shellQuote(paths.ocTierScript)} ${shellQuote(target)};`,
+        `else ln -sfn ${shellQuote(target)} ${shellQuote(paths.activeLink)} &&`,
         `(command -v opencode >/dev/null 2>&1 && opencode reload || true); fi`,
     ].join(' ');
     try {
         GLib.spawn_command_line_async(`bash -c ${shellQuote(inner)}`);
-        appendLog(`tier modelli -> ${next}`);
+        appendLog(`tier modelli -> ${target}`);
     } catch (e) {
-        logError('toggle tier', e);
+        logError('set tier', e);
     }
 }
 
@@ -335,13 +335,16 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
-        // Routing tier switch: ON = free OpenCode tier, OFF = OpenRouter.
-        this._tierItem = new PopupMenu.PopupSwitchMenuItem(
-            `Tier modelli: ${Core.tierLabel(this._tier)}`,
-            this._tier === Core.TIER_FREE);
-        this._tierItem.connect('toggled', (_i, v) => {
-            if ((this._tier === Core.TIER_FREE) !== !!v) this._toggleTier();
-        });
+        // Routing tier: one radio entry per tier (check on the active one).
+        this._tierItem = new PopupMenu.PopupSubMenuMenuItem(
+            `Tier modelli: ${Core.tierLabel(this._tier)}`);
+        this._tierItems = {};
+        for (const tier of Core.ROUTING_TIERS) {
+            const it = new PopupMenu.PopupMenuItem(Core.tierLabel(tier));
+            it.connect('activate', () => this._setTier(tier));
+            this._tierItem.menu.addMenuItem(it);
+            this._tierItems[tier] = it;
+        }
         this.menu.addMenuItem(this._tierItem);
 
         this._balloonItem = new PopupMenu.PopupSwitchMenuItem(
@@ -415,9 +418,9 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         if (key === 'startWithSession') this._syncAutostart(!!value);
     }
 
-    _toggleTier() {
-        if (this._tier !== Core.TIER_FREE && this._tier !== Core.TIER_OPENROUTER) return;
-        toggleTier(this._tier);
+    _setTier(tier) {
+        if (!Core.tierFromLink(tier) || tier === this._tier) return;
+        setTier(tier);
     }
 
     // Spawns the helper in the background (never blocks the shell) when the
@@ -635,7 +638,11 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
     _refreshMenu() {
         // like Windows RefreshMenu: the switches follow the settings file
         this._tierItem.label.text = `Tier modelli: ${Core.tierLabel(this._tier)}`;
-        this._syncSwitch(this._tierItem, this._tier === Core.TIER_FREE);
+        for (const tier of Core.ROUTING_TIERS) {
+            const it = this._tierItems[tier];
+            if (it)
+                it.setOrnament(this._tier === tier ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+        }
         this._syncSwitch(this._balloonItem, this._settings.balloon);
         this._syncSwitch(this._soundItem, this._settings.sound);
         this._syncSwitch(this._flashItem, this._settings.flash);
