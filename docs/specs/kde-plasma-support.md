@@ -11,9 +11,8 @@ DONE WHEN (ogni voce è sì/no):
 □ Il plasmoid `org.opencode.tray` è installato nella sessione KDE attuale e
   aggiunto al pannello; legge `/tmp/opencode-tray-state.json` e mostra i 4 stati
   (idle/working/attention/quota) con l'icona colorata giusta.
-□ Il popup mostra: stato + istanze, costo stimato, tempo thinking/comando/edit,
-  elenco istanze, reset costi, info costi, switch popup/suono/autostart,
-  apertura cartelle, esci.
+□ Il popup mostra: tempo thinking/comando/edit, modelli per slot,
+  elenco istanze, switch popup/suono/autostart, esci.
 □ `node --test "tests/**/*.test.mjs"` verde con i test esistenti **invariati**.
 □ `bash tests/plasma/run-tests.sh` verde: `core.js` eseguito nel motore JS di
   QML + logica del controller con IO finto.

@@ -175,7 +175,7 @@ namespace OpencodeTray
         public Dictionary<string, SessionStat> Sessions = new Dictionary<string, SessionStat>();
         // accumulated costs per model (sum of received deltas)
         public Dictionary<string, ModelStat> Totals = new Dictionary<string, ModelStat>();
-        // baseline fixed by "Reset cost count": menu shows received - base
+        // baseline loaded from cost-base.txt: the report shows received - base
         public Dictionary<string, ModelStat> Base = new Dictionary<string, ModelStat>();
 
         public void Accumulate(string key, ModelStat delta)
@@ -1101,37 +1101,6 @@ namespace OpencodeTray
             catch (Exception ex) { TrayApp.LogError("LoadBases", ex); }
         }
 
-        private void SaveBases()
-        {
-            try
-            {
-                Directory.CreateDirectory(Settings.ConfigDir);
-                StringBuilder sb = new StringBuilder();
-                sb.Append("# opencode-tray - basi di conteggio (path|provider|model|costo|input|output|reasoning|cacheR|cacheW)\n");
-                lock (_instances)
-                {
-                    foreach (KeyValuePair<string, Instance> kv in _instances)
-                    {
-                        foreach (KeyValuePair<string, ModelStat> b in kv.Value.Base)
-                        {
-                            ModelStat m = b.Value;
-                            sb.Append(kv.Key).Append('|')
-                              .Append(m.Provider).Append('|')
-                              .Append(m.Model).Append('|')
-                              .Append(m.Cost.ToString("0.000000", CultureInfo.InvariantCulture)).Append('|')
-                              .Append(m.Input).Append('|')
-                              .Append(m.Output).Append('|')
-                              .Append(m.Reasoning).Append('|')
-                              .Append(m.CacheRead).Append('|')
-                              .Append(m.CacheWrite).Append('\n');
-                        }
-                    }
-                }
-                SafeFile.WriteAllText(BaseFile, sb.ToString());
-            }
-            catch (Exception ex) { TrayApp.LogError("SaveBases", ex); }
-        }
-
         // ------------------------------------------------- totali su disco (sopravvivono al riavvio)
         private static ModelStat ReadStatLine(string[] f, int start)
         {
@@ -1431,15 +1400,6 @@ namespace OpencodeTray
             if (a < 1.0) return v.ToString("0.000", CultureInfo.InvariantCulture) + " $";
             if (a < 100.0) return v.ToString("0.00", CultureInfo.InvariantCulture) + " $";
             return v.ToString("0", CultureInfo.InvariantCulture) + " $";
-        }
-
-        private static string StateLabel(TrayState s)
-        {
-            if (s == TrayState.Quota) return "rossa, crediti esauriti";
-            if (s == TrayState.Attention) return "gialla, in attesa";
-            if (s == TrayState.Shell) return "viola, shell/subagent in esecuzione";
-            if (s == TrayState.Working) return "verde, sta lavorando";
-            return "nera, inattivo";
         }
 
         private static string StateLabelShort(TrayState s)

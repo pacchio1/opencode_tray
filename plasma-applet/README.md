@@ -2,7 +2,7 @@
 
 KDE Plasma 6 applet (widget) that mirrors the Windows tray in
 `src/OpencodeTray.cs` and the GNOME extension in `../gnome-extension/`: same
-states, same popup, same cost accounting and same cost report. Only the shell
+states, same popup, same cost accounting. Only the shell
 integration differs (panel widget instead of a GNOME panel indicator).
 
 ## Architecture
@@ -36,7 +36,7 @@ in `tray.mjs`/`core.mjs` and the QML files stay thin.
 | Cost as delta of cumulative values | same | same |
 | Cost baseline (kept across restarts) | `cost-base.json` | same file |
 | Totals survive a tray restart | `cost-totals.json` | same file |
-| Cost report | same text, `buildReport()` | same text, opened with `kdialog` when present |
+| Cost report | same text, `buildReport()` | same text, `buildReport()` |
 | Notification popup / warning sound | `Main.notify` / canberra | `kdialog --passivepopup` or `notify-send` / canberra or `paplay` |
 | Start with Windows | autostart `.desktop` | same `.desktop` file |
 | Panel position | GNOME-only extra | widget is dragged in the panel, as usual on Plasma |

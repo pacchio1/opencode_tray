@@ -43,7 +43,7 @@ PlasmaExtras.Representation {
         anchors.margins: Kirigami.Units.smallSpacing
         spacing: Kirigami.Units.smallSpacing
 
-        // --- status header: same three lines as the tray menus ---
+        // --- header: the time line (state is in the icon) ---
         RowLayout {
             Layout.fillWidth: true
             spacing: Kirigami.Units.smallSpacing

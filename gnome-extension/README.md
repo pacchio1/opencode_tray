@@ -21,7 +21,7 @@ the notification area).
   spread, `catch {}` without a binding, logical assignment and `replaceAll`,
   which the QML JS engine does not support.
 - **Extension** (`extension.js`): GNOME shell only: icon, menu, notifications,
-  sound, autostart, panel position and the cost window.
+  sound, autostart and panel position.
 
 ## Behaviour parity with Windows
 
