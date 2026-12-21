@@ -279,6 +279,7 @@ export function parseSessions(raw) {
         cost7d: toDouble(s.cost7d),
         firstAt: toLong(s.firstAt),
         models: new Map(Object.entries(s.models ?? {})),
+        lastModel: String(s.lastModel ?? ""),
       });
     }
     return out;
@@ -288,6 +289,22 @@ export function parseSessions(raw) {
     if (!line.trim()) continue;
     const f = splitLimit(line, "|", 10);
     if (f.length < 9) continue;
+    // The models blob may start with "@last|provider/model": a pseudo-record
+    // with 2 fields that old readers skip as malformed. Extract it here before
+    // handing the real (9-field) records to parseModels.
+    let lastModel = "";
+    let modelsRaw = f.length > 9 ? f[9] : "";
+    if (modelsRaw) {
+      const kept = [];
+      for (const rec of modelsRaw.split(",")) {
+        if (rec.indexOf("@last|") === 0) {
+          lastModel = rec.slice("@last|".length);
+          continue;
+        }
+        kept.push(rec);
+      }
+      modelsRaw = kept.join(",");
+    }
     out.push({
       sid: f[0],
       project: f[1],
@@ -298,7 +315,8 @@ export function parseSessions(raw) {
       cost24h: toDouble(f[6]),
       cost7d: toDouble(f[7]),
       firstAt: toLong(f[8]),
-      models: parseModels(f.length > 9 ? f[9] : ""),
+      models: parseModels(modelsRaw),
+      lastModel,
     });
   }
   return out;
@@ -409,6 +427,7 @@ function newSession(sid) {
     activity: "",
     reason: "",
     state: "idle",
+    lastModel: "",
     lastSeen: 0,
     firstAt: 0,
     cost24h: 0,
@@ -574,6 +593,7 @@ export class TrayModel {
       sess.state = su.state;
       sess.reason = su.reason || "";
       sess.activity = su.activity || "";
+      if (su.lastModel) sess.lastModel = su.lastModel;
       sess.lastSeen = nowMs;
       sess.live = true;
       sess.cost24h = su.cost24h;
@@ -698,12 +718,18 @@ export class TrayModel {
     const parts = [];
     const slots = instanceSlotText(inst, usage);
     if (slots) parts.push(slots);
+    const models = instanceModelText(inst);
+    let modelShown = false;
     // per attesa/crediti esauriti conta il MOTIVO (chi fa la domanda), non
     // l'attivita' in corso: stessa regola della tray Windows
     const state = normalizeState(inst.state);
     if ((state === "attention" || state === "quota") && inst.reason) parts.push(inst.reason);
-    else if (inst.activity) parts.push(inst.activity);
+    else if (inst.activity === "modello" && models) {
+      parts.push("modello: " + models);
+      modelShown = true;
+    } else if (inst.activity) parts.push(inst.activity);
     else if (inst.reason) parts.push(inst.reason);
+    if (models && !modelShown) parts.push("modello: " + models);
     const detail = parts.length > 0 ? ` (${parts.join(" · ")})` : "";
     let sessions = 0;
     for (const s of inst.sessions.values()) if (s.live) sessions++;
@@ -926,10 +952,25 @@ export function slotTierLabel(tier) {
   return "non configurato";
 }
 
+// Routing files can hold "console-openrouter/..." while the DB history uses
+// "openrouter/...". Collapse both to the canonical tier/model form so the
+// active line is readable and its check mark matches the usage candidates.
+export function normalizeSlotModel(model) {
+  const s = String(model ?? "").trim();
+  const slash = s.indexOf("/");
+  if (slash <= 0) return s;
+  const head = s.substring(0, slash);
+  const tail = s.substring(slash + 1);
+  if (head === "opencode" || head.indexOf("opencode-") === 0) return "opencode/" + tail;
+  if (head === "openrouter" || head.substring(head.length - "-openrouter".length) === "-openrouter")
+    return "openrouter/" + tail;
+  return s;
+}
+
 // "opencode/hy4-flash-free" -> "hy4-flash-free";
 // "openrouter/tencent/hy4-flash" -> "tencent/hy4-flash".
 export function shortModel(model) {
-  const s = String(model ?? "");
+  const s = normalizeSlotModel(model);
   for (const tier of SLOT_TIERS) {
     if (s.indexOf(tier + "/") === 0) return s.substring(tier.length + 1);
   }
@@ -979,6 +1020,28 @@ function normalizeSessionMap(raw) {
     };
   }
   return out;
+}
+
+// Distinct models reported as "in use" by the live, non-idle sessions of an
+// instance. The plugin sends the last assistant model for every provider
+// (OpenRouter included), so a paid model shows up here too. Empty when no
+// session has a known model: the label then stays as it was.
+export function instanceModelText(inst) {
+  if (!inst || !inst.sessions) return "";
+  const seen = [];
+  for (const sess of inst.sessions.values()) {
+    if (!sess || !sess.live) continue;
+    if (normalizeState(sess.state) === "idle") continue;
+    const model = String(sess.lastModel || "");
+    if (!model || seen.indexOf(model) >= 0) continue;
+    seen.push(model);
+  }
+  const out = [];
+  for (const model of seen) {
+    const label = shortModel(model);
+    if (label && out.indexOf(label) < 0) out.push(label);
+  }
+  return out.join(", ");
 }
 
 // Distinct buckets of the live, non-idle sessions of an instance, in bucket
@@ -1199,7 +1262,7 @@ export function slotBucketView(usage, key) {
   const rows = [];
   for (const tier of SLOT_TIERS) {
     const t = bucket.tiers[tier] || { tokens: 0, models: [] };
-    const activeModel = String((u.active[tier] || {})[bucket.primary] ?? "");
+    const activeModel = normalizeSlotModel(String((u.active[tier] || {})[bucket.primary] ?? ""));
     const candidates = [];
     for (const m of t.models) {
       if (candidates.length >= 2) break;
@@ -1207,7 +1270,7 @@ export function slotBucketView(usage, key) {
         model: m.model,
         label: shortModel(m.model),
         share: pct(m.tokens, bucket.tokens),
-        active: m.model === activeModel,
+        active: normalizeSlotModel(m.model) === activeModel,
       });
     }
     rows.push({

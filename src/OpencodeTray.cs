@@ -142,6 +142,7 @@ namespace OpencodeTray
         public double Cost24h;
         public double Cost7d;
         public long FirstAt;
+        public string LastModel = string.Empty;
         public Dictionary<string, ModelStat> Models = new Dictionary<string, ModelStat>();
     }
 
@@ -150,6 +151,7 @@ namespace OpencodeTray
     {
         public string Activity = string.Empty;
         public string Reason = string.Empty;
+        public string LastModel = string.Empty;
         public TrayState State = TrayState.Idle;
         public long LastSeen;
         public long FirstAt;
@@ -1049,17 +1051,55 @@ namespace OpencodeTray
             _projectsItem.Text = "Istanze opencode (" + shown + ")";
         }
 
+        // Nome breve di un riferimento provider/modello (tier OpenRouter
+        // normalizzato, come in core.js): "console-openrouter/x/y" -> "x/y".
+        private static string ShortModelName(string model)
+        {
+            string s = (model ?? string.Empty).Trim();
+            int slash = s.IndexOf('/');
+            if (slash < 0) return s;
+            string head = s.Substring(0, slash);
+            if (head == "opencode" || head.StartsWith("opencode-", StringComparison.Ordinal))
+                return s.Substring(slash + 1);
+            if (head == "openrouter" || head.EndsWith("-openrouter", StringComparison.Ordinal))
+                return s.Substring(slash + 1);
+            return s;
+        }
+
+        // Modelli distinti usati dalle sessioni vive e non idle dell'istanza.
+        private static string InstanceModels(Instance i)
+        {
+            List<string> seen = new List<string>();
+            foreach (SessionStat s in i.Sessions.Values)
+            {
+                if (!s.Live || s.State == TrayState.Idle) continue;
+                string label = ShortModelName(s.LastModel);
+                if (label.Length == 0 || seen.Contains(label)) continue;
+                seen.Add(label);
+            }
+            return string.Join(", ", seen.ToArray());
+        }
+
         private string InstanceLabel(Instance i)
         {
             string name = string.IsNullOrEmpty(i.Name) ? "?" : i.Name;
             string state = StateLabelShort(i.State);
-            string detail = "";
+            List<string> parts = new List<string>();
+            string models = InstanceModels(i);
+            bool modelShown = false;
             // per attesa/crediti esauriti il MOTIVO e' l'informazione utile
             // (chi fa la domanda / cosa manca), non l'attivita' in corso
             if ((i.State == TrayState.Attention || i.State == TrayState.Quota) && !string.IsNullOrEmpty(i.Reason))
-                detail = " (" + i.Reason + ")";
-            else if (!string.IsNullOrEmpty(i.Activity)) detail = " (" + i.Activity + ")";
-            else if (!string.IsNullOrEmpty(i.Reason)) detail = " (" + i.Reason + ")";
+                parts.Add(i.Reason);
+            else if (i.Activity == "modello" && models.Length > 0)
+            {
+                parts.Add("modello: " + models);
+                modelShown = true;
+            }
+            else if (!string.IsNullOrEmpty(i.Activity)) parts.Add(i.Activity);
+            else if (!string.IsNullOrEmpty(i.Reason)) parts.Add(i.Reason);
+            if (models.Length > 0 && !modelShown) parts.Add("modello: " + models);
+            string detail = parts.Count > 0 ? " (" + string.Join(" · ", parts.ToArray()) + ")" : "";
             int n = 0;
             foreach (SessionStat s in i.Sessions.Values) if (s.Live) n++;
             string extra = n > 1 ? " - " + n + " sessioni" : "";
@@ -1559,6 +1599,9 @@ namespace OpencodeTray
 
         // Riga sessione:
         // sid|project|cwd|state|reason|activity|costo24h|costo7d|primoStep|modelli
+        // L'ultimo modello viaggia come pseudo-record "@last|provider/model" in
+        // testa al blob dei modelli: i lettori vecchi lo scartano (2 campi
+        // invece di 9) senza perdere gli altri record.
         private static List<SessionUpdate> ParseSessions(string blob)
         {
             List<SessionUpdate> list = new List<SessionUpdate>();
@@ -1585,7 +1628,22 @@ namespace OpencodeTray
                     long first;
                     long.TryParse(f[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out first);
                     u.FirstAt = first;
-                    u.Models = ParseModels(f.Length > 9 ? f[9] : string.Empty);
+                    string models = f.Length > 9 ? f[9] : string.Empty;
+                    if (models.Length > 0)
+                    {
+                        List<string> kept = new List<string>();
+                        foreach (string rec in models.Split(','))
+                        {
+                            if (rec.StartsWith("@last|", StringComparison.Ordinal))
+                            {
+                                u.LastModel = rec.Substring("@last|".Length);
+                                continue;
+                            }
+                            kept.Add(rec);
+                        }
+                        models = string.Join(",", kept.ToArray());
+                    }
+                    u.Models = ParseModels(models);
                     list.Add(u);
                 }
                 catch (Exception ex) { LogError("ParseSessions", ex); }
@@ -1699,6 +1757,7 @@ namespace OpencodeTray
                     sess.State = ParseState(su.State);
                     sess.Reason = su.Reason ?? string.Empty;
                     sess.Activity = su.Activity ?? string.Empty;
+                    if (!string.IsNullOrEmpty(su.LastModel)) sess.LastModel = su.LastModel;
                     sess.LastSeen = now;
                     sess.Live = true;
                     sess.Cost24h = su.Cost24h;

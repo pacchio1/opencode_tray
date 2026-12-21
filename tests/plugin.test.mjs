@@ -178,12 +178,14 @@ test("step tokens produce a 9-field model record with an estimated cost", async 
   handlers.__heartbeat();
 
   const p = await tray.next((x) => String(x.sessions || "").includes("opencode|minimax-m3|"));
-  // 9 session fields then the models blob (its own "|" separated records):
-  // split without a limit gives 9 + 9 fields for one model, like the C# parser
-  // which splits the session line with limit 10.
+  // 9 session fields, then the models blob: a 2-field "@last" pseudo-record
+  // (ignored by old readers) followed by the real 9-field model record.
   const fields = p.sessions.split("|");
-  assert.equal(fields.length, 18, "one model record of 9 fields after 9 session fields");
-  const model = fields.slice(9);
+  const blob = fields.slice(9).join("|");
+  assert.match(blob, /^@last\|opencode\/minimax-m3,/);
+  const records = blob.split(",").filter((r) => r.split("|").length === 9);
+  assert.equal(records.length, 1);
+  const model = records[0].split("|");
   assert.equal(model.length, 9);
   assert.deepEqual(model.slice(0, 3), ["opencode", "minimax-m3", "minimax-m3"]);
   assert.equal(model[3], "1000");

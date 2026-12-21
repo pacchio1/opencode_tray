@@ -104,6 +104,46 @@ helper già refreshato in background, quindi nessuna attesa bloccante. Mentre il
 menu è aperto le righe delle istanze possono aggiornarsi, mentre i sottomenu
 dei bucket restano rinviati alla chiusura.
 
+## Modello in uso nelle Istanze opencode (estensione della specifica)
+
+Le righe di `Istanze opencode` mostrano anche **quale modello sta usando** ogni
+istanza viva e non idle. Il dato arriva dal plugin: il modello assistant più
+recente della sessione (`message.updated`, `providerID/modelID`) è codificato
+come **pseudo-record** `@last|provider/model` in testa al blob `modelli` della
+riga `sessions`. Il pseudo-record ha 2 campi `|` invece di 9: i tray vecchi lo
+scartano come record malformato e leggono tutti gli altri record senza
+perdere token/costi. Le righe a 10 campi restano valide e le etichette non
+cambiano quando `@last` manca.
+
+Il plugin segnala `lastModel` per **ogni provider**, compresi quelli OpenRouter
+(`console-openrouter/...`): il filtro che esclude OpenRouter dai token resta
+invariato per il costo, ma non si applica al modello in uso. Le controparti
+Linux (`core.js`, usato da GNOME e KDE) e Windows (`SessionStat.LastModel` in
+`src/OpencodeTray.cs`) leggono il campo opzionale.
+
+Regola di visualizzazione (`instanceLabel` / `InstanceLabel`):
+- se l'attività è `modello`, il testo diventa `modello: <modello>` al suo posto;
+- altrimenti `modello: <modello>` è aggiunto dopo attività/motivo;
+- più sessioni live con modelli diversi: nomi distinti separati da `, `;
+- il nome è shorter (`providerID/modelID` -> `modelID`), con normalizzazione
+  del tier OpenRouter (vedi sotto). Senza `lastModel` la riga è identica a
+  quella storica.
+
+Esempio: `proj - sta lavorando (coding · modello: tencent/hy4-flash)`.
+
+## Normalizzazione provider OpenRouter
+
+I file di routing della macchina reale contengono valori come
+`console-openrouter/tencent/hy4-flash`, mentre le righe `M|` del DB usano
+`openrouter/tencent/hy4-flash`. Senza normalizzazione la riga attiva OpenRouter
+mostra il prefisso grezzo e il ✓ non coincide con il candidato corrispondente.
+
+`core.js` normalizza i riferimenti al momento della lettura: un prefisso
+`opencode*` diventa `opencode/`, un prefisso che finisce con `-openrouter`
+(es. `console-openrouter`) o è `openrouter` diventa `openrouter/`. La
+normalizzazione vale per `activeModel`, per il confronto con i candidati e per
+`shortModel`; i file di routing e i comandi `set` non cambiano.
+
 ## UI
 
 GNOME (`extension.js`): riga non interattiva `Modelli per slot: 60%

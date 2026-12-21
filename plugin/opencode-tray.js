@@ -38,7 +38,7 @@ const INSTANCE = String(process.pid || "0")
 
 // plugin version: tray does not use it, only to verify which
 // version was loaded in memory by each opencode process
-const PLUGIN_V = 25
+const PLUGIN_V = 26
 
 const REASON_QUESTION = "opencode asks you for a response"
 const REASON_PERMISSION = "opencode asks for a permission"
@@ -473,6 +473,11 @@ function modelsLine() {
 // Riga per sessione (un record per sessione, righe separate da "\n"):
 //   sid|project|cwd|state|reason|activity|costo24h|costo7d|primoStep|modelli
 // I record dei modelli sono separati da "," (ogni record ha 9 campi "|").
+// L'ultimo modello assistant (QUALUNQUE sia il provider) viaggia come
+// pseudo-record "@last|provider/model" in testa al blob: ha 2 campi, quindi i
+// tray vecchi lo scartano come record malformato senza perdere gli altri.
+// I token openrouter restano esclusi dai costi, ma il modello in uso deve
+// essere visibile anche nel tier a pagamento.
 function sessionsLine() {
   const lines = []
   // solo le sessioni vive: quelle ripristinate dal file ma non piu' aperte
@@ -502,6 +507,10 @@ function sessionsLine() {
         ].join("|"))
       }
     }
+    const last = e.lastModel && e.lastModel.modelID
+      ? (e.lastModel.providerID ? e.lastModel.providerID + "/" : "") + e.lastModel.modelID
+      : ""
+    if (last) recs.unshift("@last|" + clean(last))
     lines.push([
       clean(sid), clean(proj), clean(cwd),
       effectiveState(e), clean(e.reason || ""), clean(e.activity || ""),
