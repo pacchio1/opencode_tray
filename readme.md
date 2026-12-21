@@ -38,13 +38,17 @@ Installs to `%LOCALAPPDATA%\Programs\opencode-tray`, settings in
 ```bash
 bash install-linux.sh                    # auto-detect
 bash install-linux.sh --desktop kde      # or: gnome | both
-bash linux-start.sh                      # manual start / restart listener
+bash linux-start.sh [--no-restart]       # listener + frontend (GNOME extension / KDE widget)
 ```
 
 Copies the plugin to `~/.config/opencode/plugins/`, settings to
 `~/.config/opencode-tray/settings.json` (port `47110`), creates autostart,
-starts the Python listener. Then reload GNOME (`Alt+F2` → `r` on X11;
-disconnect/reconnect on Wayland) or add the **OpenCode Tray** widget on KDE.
+starts the Python listener. `linux-start.sh` enables/reloads the GNOME
+extension or adds the **OpenCode Tray** widget to the KDE panel (and restarts
+plasmashell when the installed plasmoid is newer; `--no-restart` skips the KDE
+plasmashell restart, the GNOME extension is still reloaded).
+On GNOME you may still need to reload the shell (`Alt+F2` → `r` on X11;
+disconnect/reconnect on Wayland).
 
 > ⚠️ After installing (or changing the plugin) **restart OpenCode**: plugins load once at startup.
 

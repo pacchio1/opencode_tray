@@ -103,11 +103,25 @@ bash install-linux.sh
 # then reload GNOME Shell: Alt+F2 r (X11) or disconnect/reconnect (Wayland)
 ```
 
-Manual start / fake state:
+Manual start / reload (enables or reloads the extension and starts the listener):
 
 ```bash
-bash linux-start.sh
+bash linux-start.sh   # --no-restart affects only the KDE plasmashell restart
+```
+
+Modello usato vs atteso per slot (sola lettura dello storico OpenCode):
+
+```bash
+python3 gnome-extension/tools/model-routing-log.py --limit 30
+python3 gnome-extension/tools/model-routing-log.py --all
+python3 gnome-extension/tools/model-routing-log.py --follow
+```
+
+Fake state:
+
+```bash
 python3 ~/.local/share/gnome-shell/extensions/opencode-tray@local/tools/send-test-state.py attention
+# (or the repo copy: gnome-extension/tools/send-test-state.py)
 ```
 
 ## Tests

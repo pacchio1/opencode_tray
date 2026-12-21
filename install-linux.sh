@@ -54,6 +54,16 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || [ "${#PORT}" -gt 5 ]; then
+    echo -e "${RED}--port non valido: $PORT (usa 1-65535)${NC}" >&2
+    exit 1
+fi
+PORT=$((10#$PORT))
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo -e "${RED}--port non valido: $PORT (usa 1-65535)${NC}" >&2
+    exit 1
+fi
+
 # --- which frontend(s): auto = the running session, --desktop forces it ---
 WANT_GNOME=0
 WANT_KDE=0
@@ -177,7 +187,7 @@ if [ "$WANT_KDE" -eq 1 ]; then
         kpackagetool6 --type Plasma/Applet --install "$STAGE_DIR/pkg" >/dev/null
     fi
     echo "[install] Plasmoid KDE installato in $PLASMOID_DIR"
-    echo "[install] Aggiungi il widget 'OpenCode Tray' al pannello (tasto destro sul pannello -> Aggiungi widget)"
+    echo "[install] Esegui 'bash linux-start.sh' per aggiungere il widget 'OpenCode Tray' al pannello"
 fi
 
 # 3. Settings: keep the existing file unless --force (same as install.ps1)
@@ -234,7 +244,10 @@ fi
 # 6. Start the listener now (port from settings)
 port_running() {
     if command -v ss &>/dev/null; then
-        ss -tln 2>/dev/null | grep -q ":$PORT "
+        if ss -H -ltn "sport = :$PORT" 2>/dev/null | awk '{f=1} END{exit !f}'; then
+            return 0
+        fi
+        ss -ltn 2>/dev/null | awk -v p="$PORT" '$4 ~ ("[:.]" p "$") {f=1} END{exit !f}'
     else
         pgrep -f 'opencode-tray-listener.py' &>/dev/null
     fi

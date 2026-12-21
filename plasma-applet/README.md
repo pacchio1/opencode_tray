@@ -75,20 +75,21 @@ Same files as GNOME - one settings file serves both frontends:
 ```bash
 bash install-linux.sh            # KDE session auto-detected
 bash install-linux.sh --desktop kde
-# then add the "OpenCode Tray" widget to the panel
-# (right-click the panel -> Add Widgets)
+bash linux-start.sh              # starts the listener and adds the widget to the panel
 ```
 
-Manual start / fake state:
+`linux-start.sh` adds the **OpenCode Tray** widget to the first panel if it is
+missing (never duplicates it) and restarts `plasmashell` when the installed
+plasmoid is newer than the running process (`--no-restart` skips the restart).
+You can still add/move the widget from the panel context menu
+(right-click -> Add Widgets).
+
+Fake state:
 
 ```bash
-bash linux-start.sh
 python3 ~/.local/share/gnome-shell/extensions/opencode-tray@local/tools/send-test-state.py attention
 # (or the repo copy: gnome-extension/tools/send-test-state.py)
 ```
-
-To reload the widget after a change: `kquitapp6 plasmashell && kstart plasmashell`
-(packaged applets are loaded once; there is no hot reload).
 
 The **Modelli per slot** section has the same content as GNOME: usage share of
 `search`, `coding` and `code review` from the local OpenCode history, and
