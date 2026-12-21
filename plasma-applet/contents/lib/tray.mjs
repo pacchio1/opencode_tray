@@ -78,6 +78,30 @@ export function toggleTierCommand(paths, currentTier) {
   return "bash -c " + shellQuote(inner);
 }
 
+// "Modelli per slot": JSON cache written by the shared helper
+// (gnome-extension/tools/slot-usage.py, staged into contents/scripts).
+export function slotUsageFile(paths) {
+  return paths.configDir + "/slot-usage.json";
+}
+
+export function slotUsageReportCommand(scriptPath, outPath) {
+  const inner = "timeout 10s python3 " + shellQuote(scriptPath) + " report --out " + shellQuote(outPath);
+  return "bash -c " + shellQuote(inner);
+}
+
+export function slotUsageSetCommand(scriptPath, tier, slot, model) {
+  const inner = "timeout 30s python3 " + shellQuote(scriptPath) + " set " + shellQuote(tier) + " " +
+    shellQuote(slot) + " " + shellQuote(model);
+  return "bash -c " + shellQuote(inner);
+}
+
+// Signature (mtime + size) of the JSON cache: the UI skips the read/parse when
+// it did not change.
+export function slotUsageStampCommand(path) {
+  const inner = "stat -c '%Y:%s' " + shellQuote(path) + " 2>/dev/null || true";
+  return "bash -c " + shellQuote(inner);
+}
+
 export function removeCommand(path) {
   return "rm -f " + shellQuote(path);
 }
@@ -119,6 +143,7 @@ export class TrayController {
     this.aggregate = { state: "idle", reason: "" };
     this.savedTotals = "";
     this.tier = "";
+    this.slotUsage = Core.readSlotUsage(null);
   }
 
   parseJson(text) {
@@ -149,6 +174,36 @@ export class TrayController {
 
   tierToggleCommand() {
     return toggleTierCommand(this.paths, this.tier);
+  }
+
+  // "Modelli per slot": usage share per bucket + clickable model choices.
+  slotUsageFile() {
+    return slotUsageFile(this.paths);
+  }
+
+  slotRefreshCommand(scriptPath) {
+    return slotUsageReportCommand(scriptPath, slotUsageFile(this.paths));
+  }
+
+  slotSetCommand(scriptPath, tier, slot, model) {
+    return slotUsageSetCommand(scriptPath, tier, slot, model);
+  }
+
+  slotStampCommand() {
+    return slotUsageStampCommand(slotUsageFile(this.paths));
+  }
+
+  applySlotUsageText(text) {
+    this.slotUsage = Core.readSlotUsage(this.parseJson(text));
+    return this.slotUsage;
+  }
+
+  slotUsageSummary() {
+    return Core.slotUsageSummary(this.slotUsage);
+  }
+
+  slotBuckets() {
+    return Core.slotBucketsView(this.slotUsage);
   }
 
   loadSettingsText(text) {

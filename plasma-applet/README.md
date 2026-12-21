@@ -90,11 +90,19 @@ python3 ~/.local/share/gnome-shell/extensions/opencode-tray@local/tools/send-tes
 To reload the widget after a change: `kquitapp6 plasmashell && kstart plasmashell`
 (packaged applets are loaded once; there is no hot reload).
 
+The **Modelli per slot** section has the same content as GNOME: usage share of
+`search/info`, `coding` and `code review` from the local OpenCode history, and
+per bucket the active model per tier plus the 2 most used candidates (click =
+writes `routing/<tier>/<slot>` + `opencode reload`). It uses the shared
+`contents/scripts/slot-usage.py` staged by `tools/stage.sh` and the JSON cache
+`~/.config/opencode-tray/slot-usage.json`.
+
 ## Tests
 
 ```bash
 node --test "tests/**/*.test.mjs"     # model, plugin, GNOME, listener (Node)
 bash tests/plasma/run-tests.sh        # core + controller in the QML engine
+bash scripts/verify.sh                # single entrypoint (all of the above + qmllint + frozen tests)
 ```
 
 The QML tests run on the staged package (`tools/stage.sh`), i.e. exactly what

@@ -23,8 +23,10 @@ cp "$ROOT/gnome-extension/lib/core.js" "$DEST/contents/lib/core.mjs"
 # Shared icons and scripts.
 cp "$ROOT/gnome-extension/assets/"*.svg "$DEST/contents/icons/"
 cp "$ROOT/gnome-extension/cost-info-window.py" "$DEST/contents/scripts/"
+cp "$ROOT/gnome-extension/tools/slot-usage.py" "$DEST/contents/scripts/slot-usage.py"
 cp "$ROOT/gnome-extension/listener/opencode-tray-listener.py" "$DEST/contents/scripts/listener/"
 chmod +x "$DEST/contents/scripts/cost-info-window.py" \
+    "$DEST/contents/scripts/slot-usage.py" \
     "$DEST/contents/scripts/listener/opencode-tray-listener.py"
 
 echo "$DEST"

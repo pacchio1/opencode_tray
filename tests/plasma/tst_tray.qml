@@ -281,4 +281,72 @@ TestCase {
 
         io.run("rm -rf " + home);
     }
+
+    function test_slot_usage_controller_and_commands() {
+        const p = Tray.trayPaths("/home/user", { OPENCODE_TRAY_CONFIG_DIR: "/tmp/conf" });
+        const controller = new Tray.TrayController({ homeDir: "/home/user", paths: p });
+        compare(controller.slotUsageSummary(), "n/d");
+        compare(controller.slotUsageFile(), "/tmp/conf/slot-usage.json");
+
+        const refresh = controller.slotRefreshCommand("/opt/app/slot-usage.py");
+        verify(refresh.indexOf("slot-usage.py") !== -1);
+        verify(refresh.indexOf("timeout 10s") !== -1);
+        verify(refresh.indexOf("report --out") !== -1);
+        verify(refresh.indexOf("/tmp/conf/slot-usage.json") !== -1);
+
+        const set = controller.slotSetCommand("/opt/app/slot-usage.py", "opencode", "search", "opencode/hy4-flash-free");
+        verify(set.indexOf("timeout 30s") !== -1);
+        verify(set.indexOf("set 'opencode' 'search' 'opencode/hy4-flash-free'") !== -1);
+
+        const stamp = controller.slotStampCommand();
+        verify(stamp.indexOf("stat -c") !== -1);
+        verify(stamp.indexOf("/tmp/conf/slot-usage.json") !== -1);
+
+        const doc = {
+            status: "ok", total: 2000,
+            buckets: [
+                { key: "search", tokens: 1200, slots: [{ slot: "search", tokens: 1200 }],
+                  tiers: {
+                    opencode: { tokens: 900, slots: [{ slot: "search", models: [
+                        { model: "opencode/hy4-flash-free", tokens: 600 },
+                        { model: "opencode/minimax-m3.1-flash-free", tokens: 300 },
+                    ] }] },
+                    openrouter: { tokens: 300, slots: [{ slot: "search", models: [
+                        { model: "openrouter/tencent/hy4-flash", tokens: 200 },
+                    ] }] },
+                  } },
+                { key: "coding", tokens: 700, tiers: {} },
+                { key: "review", tokens: 100, tiers: {} },
+            ],
+            active: { opencode: { search: "opencode/hy4-flash-free" },
+                      openrouter: { search: "openrouter/tencent/hy4-flash" } },
+        };
+        controller.applySlotUsageText(JSON.stringify(doc));
+        compare(controller.slotUsageSummary(), "60% search/info · 35% coding · 5% code review");
+        const buckets = controller.slotBuckets();
+        compare(buckets.length, 3);
+        compare(buckets[0].key, "search");
+        compare(buckets[0].share, "60%");
+        compare(buckets[0].activeLines[0], "free OpenCode: hy4-flash-free");
+        compare(buckets[0].choices.length, 3);
+        compare(buckets[0].choices[0].label, "free OpenCode: hy4-flash-free (50%)");
+        compare(buckets[0].choices[0].active, true);
+        compare(buckets[0].choices[0].tier, "opencode");
+        compare(buckets[0].choices[0].slot, "search");
+        compare(buckets[0].choices[2].label, "OpenRouter: tencent/hy4-flash (17%)");
+
+        controller.applySlotUsageText("{broken");
+        compare(controller.slotUsageSummary(), "n/d");
+    }
+
+    function test_staged_slot_usage_helper_runs() {
+        const script = Tray.fileUrlToPath(Qt.resolvedUrl("../artifacts/plasmoid/contents/scripts/slot-usage.py"));
+        let out = null;
+        const cmd = "bash -c " + Tray.shellQuote(
+            "python3 " + Tray.shellQuote(script) +
+            " report --db /tmp/opencode-tray-missing.db --routing /tmp/opencode-tray-missing");
+        io.run(cmd, function (text) { out = text; });
+        tryVerify(function () { return out !== null; }, 3000);
+        compare(String(out).trim(), "# nodata");
+    }
 }

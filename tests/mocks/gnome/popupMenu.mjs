@@ -2,12 +2,21 @@
 export class Menu {
   constructor() {
     this.items = [];
+    this._signals = new Map();
   }
   addMenuItem(item) {
     this.items.push(item);
   }
   removeAll() {
     this.items = [];
+  }
+  connect(signal, callback) {
+    if (!this._signals.has(signal)) this._signals.set(signal, []);
+    this._signals.get(signal).push(callback);
+    return 1;
+  }
+  emit(signal, ...args) {
+    for (const cb of this._signals.get(signal) ?? []) cb(this, ...args);
   }
 }
 

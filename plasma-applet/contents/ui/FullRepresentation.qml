@@ -30,10 +30,14 @@ PlasmaExtras.Representation {
     property string tier
     property string tierLabel
     property bool tierAvailable
+    property string slotUsageLine: "n/d"
+    property var slotBuckets: []
+    property string expandedBucket: ""
 
     signal resetRequested()
     signal infoRequested()
     signal tierToggleRequested(bool freeTier)
+    signal slotModelRequested(string tier, string slot, string model)
     signal optionChanged(string key, bool value)
     signal openFolderRequested(string which)
     signal exitRequested()
@@ -122,6 +126,55 @@ PlasmaExtras.Representation {
             Layout.fillWidth: true
             text: "Info costi (modello - token)"
             onClicked: full.infoRequested()
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: Kirigami.Theme.disabledTextColor
+            opacity: 0.4
+        }
+
+        // --- modelli per slot (uso reale + scelta modello per tier) ---
+        PlasmaComponents3.Label {
+            Layout.fillWidth: true
+            text: "Modelli per slot: " + full.slotUsageLine
+            font.bold: true
+            elide: Text.ElideRight
+        }
+        Repeater {
+            model: full.slotBuckets
+            delegate: ColumnLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                spacing: 2
+                PlasmaComponents3.Button {
+                    Layout.fillWidth: true
+                    text: modelData.label + " " + modelData.share
+                    onClicked: full.expandedBucket =
+                        (full.expandedBucket === modelData.key ? "" : modelData.key)
+                }
+                Repeater {
+                    model: full.expandedBucket === modelData.key ? modelData.activeLines : []
+                    delegate: PlasmaComponents3.Label {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        text: modelData
+                        opacity: 0.8
+                        elide: Text.ElideRight
+                    }
+                }
+                Repeater {
+                    model: full.expandedBucket === modelData.key ? modelData.choices : []
+                    delegate: PlasmaComponents3.Button {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: modelData.label
+                        onClicked: full.slotModelRequested(
+                            modelData.tier, modelData.slot, modelData.model)
+                    }
+                }
+            }
         }
 
         Rectangle {

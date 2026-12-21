@@ -61,6 +61,7 @@ Left-click the icon for the menu:
 | `Reset cost count` | restart cost counting from zero |
 | `Cost info` | window: cost per project/model, today/7-day totals, weekly/monthly projection |
 | `Tier modelli: …` | toggles OpenCode routing between free OpenCode (`opencode`) and OpenRouter (`openrouter`), via `~/.config/opencode/routing/active`; disabled if the routing layout is missing |
+| `Modelli per slot: …` | usage share of `search/info`, `coding`, `code review` from the local OpenCode history (tokens, all history); submenu per bucket with the active model per tier and the 2 most used models (free / OpenRouter); clicking one writes `~/.config/opencode/routing/<tier>/<slot>` and runs `opencode reload` (GNOME/KDE; Windows shows no row yet) |
 | `Notification popup` / `Warning sound` / `Blinking icon` | off by default |
 | `Start with Windows/session` | toggle autostart |
 | `Open … config` | opens config/install folders |

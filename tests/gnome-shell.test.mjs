@@ -274,3 +274,129 @@ test("routing tier switch reads the active symlink and toggles free <-> OpenRout
   assert.match(GLib.spawned[1], /opencode/);
   assert.doesNotMatch(GLib.spawned[1], /openrouter/);
 });
+
+const slotUsageFixture = () => ({
+  version: 1,
+  status: "ok",
+  total: 2000,
+  buckets: [
+    {
+      key: "search",
+      label: "search/info",
+      tokens: 1200,
+      slots: [{ slot: "search", tokens: 1200, share: 100 }],
+      tiers: {
+        opencode: { tokens: 900, share: 75, slots: [{ slot: "search", models: [
+          { model: "opencode/hy4-flash-free", tokens: 600, share: 50 },
+          { model: "opencode/minimax-m3.1-flash-free", tokens: 300, share: 25 },
+        ] }] },
+        openrouter: { tokens: 300, share: 25, slots: [{ slot: "search", models: [
+          { model: "openrouter/tencent/hy4-flash", tokens: 200, share: 17 },
+          { model: "openrouter/z-ai/glm-5.3-flash", tokens: 100, share: 8 },
+        ] }] },
+      },
+    },
+    { key: "coding", label: "coding", tokens: 700, slots: [], tiers: {} },
+    { key: "review", label: "code review", tokens: 100, slots: [], tiers: {} },
+  ],
+  active: {
+    opencode: { search: "opencode/hy4-flash-free" },
+    openrouter: { search: "openrouter/tencent/hy4-flash" },
+  },
+  other: [],
+});
+
+test("Modelli per slot: usage summary, bucket submenus and click -> slot set command", async (t) => {
+  const { indicator, home, configDir } = await loadExtension(t);
+
+  // without local OpenCode data: n/d and nothing spawned
+  assert.equal(indicator._slotsItem.label.text, "Modelli per slot: n/d");
+  assert.equal(GLib.spawned.length, 0);
+
+  // with DB + routing layout the report is spawned in background
+  fs.mkdirSync(path.join(home, ".local", "share", "opencode"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".local", "share", "opencode", "opencode.db"), "");
+  fs.mkdirSync(path.join(home, ".config", "opencode", "routing"), { recursive: true });
+  GLib.runTimeouts();
+  assert.ok(GLib.spawned.some((c) => /slot-usage\.py' report --out /.test(c)),
+    "the helper report should be spawned in background");
+  assert.ok(GLib.spawned.some((c) => /slot-usage\.json/.test(c)));
+
+  const cache = path.join(configDir, "slot-usage.json");
+  fs.writeFileSync(cache, JSON.stringify(slotUsageFixture()));
+  GLib.clearSpawned();
+  GLib.runTimeouts();
+
+  assert.equal(indicator._slotsItem.label.text,
+    "Modelli per slot: 60% search/info · 35% coding · 5% code review");
+  // fresh cache: no new report spawn
+  assert.equal(GLib.spawned.length, 0);
+
+  const subs = indicator._slotsItem.menu.items;
+  assert.deepEqual(subs.map((s) => s.label.text),
+    ["search/info 60%", "coding 35%", "code review 5%"]);
+
+  const search = subs[0].menu.items;
+  assert.equal(search[0].label.text, "free OpenCode: hy4-flash-free");
+  assert.equal(search[1].label.text, "OpenRouter: tencent/hy4-flash");
+  assert.equal(search[2].label.text, ""); // separator
+  const candidates = search.slice(3);
+  assert.deepEqual(candidates.map((c) => c.label.text), [
+    "free OpenCode: hy4-flash-free (50%)",
+    "free OpenCode: minimax-m3.1-flash-free (25%)",
+    "OpenRouter: tencent/hy4-flash (17%)",
+    "OpenRouter: z-ai/glm-5.3-flash (8%)",
+  ]);
+  assert.deepEqual(candidates.map((c) => c.ornament), [1, 0, 1, 0]);
+
+  // click the second free candidate: writes the search slot of the free tier
+  candidates[1].activate();
+  assert.equal(GLib.spawned.length, 1);
+  assert.match(GLib.spawned[0], /^timeout 30s python3 /);
+  assert.match(GLib.spawned[0], /slot-usage\.py' set 'opencode' 'search' 'opencode\/minimax-m3\.1-flash-free'/);
+  assert.match(GLib.spawned[0], /report --out /);
+
+  // click the active OpenRouter candidate: search slot of the openrouter tier
+  const codingIds = subs[1].menu.items;
+  assert.equal(codingIds[0].label.text, "free OpenCode: non impostato");
+  GLib.clearSpawned();
+  candidates[2].activate();
+  assert.equal(GLib.spawned.length, 1);
+  assert.match(GLib.spawned[0], /slot-usage\.py' set 'openrouter' 'search' 'openrouter\/tencent\/hy4-flash'/);
+  // empty bucket: no candidates, nothing to click
+  GLib.clearSpawned();
+  subs[2].menu.items[0].activate();
+  assert.equal(GLib.spawned.length, 0);
+
+  // opening the menu forces a fresh report (at most one spawn every 5 s)
+  GLib.clearSpawned();
+  indicator.menu.emit("open-state-changed", true);
+  assert.equal(GLib.spawned.length, 0);
+  indicator._slotUsageSpawnAt = Date.now() - 6000;
+  indicator.menu.emit("open-state-changed", true);
+  assert.equal(GLib.spawned.length, 1);
+  assert.match(GLib.spawned[0], /^timeout 10s python3 /);
+  assert.match(GLib.spawned[0], /slot-usage\.py' report --out /);
+  indicator.menu.emit("open-state-changed", false);
+  assert.equal(GLib.spawned.length, 1);
+
+  // cache freshness uses mtime + size: rewriting the cache rebuilds the menu
+  const old = JSON.parse(fs.readFileSync(cache, "utf8"));
+  old.total = 2000;
+  old.buckets[0].tokens = 1800;
+  fs.writeFileSync(cache, JSON.stringify(old));
+  GLib.runTimeouts();
+  assert.equal(indicator._slotsItem.label.text,
+    "Modelli per slot: 90% search/info · 35% coding · 5% code review");
+});
+
+test("Modelli per slot recovers from a broken cache without throwing", async (t) => {
+  const { indicator, configDir } = await loadExtension(t);
+  const cache = path.join(configDir, "slot-usage.json");
+  fs.writeFileSync(cache, "{not json");
+  GLib.runTimeouts();
+  assert.equal(indicator._slotsItem.label.text, "Modelli per slot: n/d");
+  fs.writeFileSync(cache, JSON.stringify({ status: "nodata" }));
+  GLib.runTimeouts();
+  assert.equal(indicator._slotsItem.label.text, "Modelli per slot: n/d");
+});

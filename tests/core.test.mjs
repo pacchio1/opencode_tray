@@ -426,3 +426,108 @@ test("routing tier helpers normalize the active symlink target", () => {
   assert.equal(Core.tierLabel("openrouter"), "OpenRouter");
   assert.equal(Core.tierLabel(""), "non configurato");
 });
+
+// ------------------------------------------------------------ slot usage
+
+test("slot usage summary uses bucket order and <1% for tiny shares", () => {
+  const lines = [
+    "# slot-usage v1",
+    "B|search|1000|100",
+    "B|coding|1|0",
+    "B|review|1|0",
+    "M|search|search|opencode|opencode/hy4-flash-free|600|60",
+    "S|opencode|search|opencode/hy4-flash-free",
+  ].join("\n");
+  const u = Core.parseSlotUsageLines(lines);
+  assert.equal(Core.slotUsageSummary(u), "100% search/info · <1% coding · <1% code review");
+  const view = Core.slotBucketView(u, "search");
+  assert.equal(view.share, "100%");
+  assert.equal(view.rows[0].tierLabel, "free OpenCode");
+  assert.equal(view.rows[0].activeLabel, "hy4-flash-free");
+  assert.equal(view.rows[0].candidates.length, 1);
+  assert.equal(view.rows[0].candidates[0].label, "hy4-flash-free");
+  assert.equal(view.rows[0].candidates[0].share, "60%");
+  assert.equal(view.rows[0].candidates[0].active, true);
+  assert.equal(view.rows[1].tierLabel, "OpenRouter");
+  assert.equal(view.rows[1].activeLabel, "non impostato");
+  assert.deepEqual(view.choices.map((c) => c.slot), ["search"]);
+});
+
+test("slot usage keeps the top 2 candidates per tier and marks the active one", () => {
+  const u = Core.readSlotUsage({
+    status: "ok",
+    total: 100,
+    buckets: [{
+      key: "search",
+      tokens: 100,
+      slots: [{ slot: "search", tokens: 100 }],
+      models: [
+        { slot: "search", tier: "opencode", model: "opencode/a", tokens: 10 },
+        { slot: "search", tier: "opencode", model: "opencode/b", tokens: 30 },
+        { slot: "search", tier: "opencode", model: "opencode/c", tokens: 20 },
+        { slot: "search", tier: "openrouter", model: "openrouter/z-ai/glm-5.3-flash", tokens: 40 },
+      ],
+    }],
+    active: { opencode: { search: "opencode/c" }, openrouter: { search: "openrouter/z-ai/glm-5.3-flash" } },
+  });
+  const view = Core.slotBucketsView(u).find((b) => b.key === "search");
+  const free = view.rows[0];
+  assert.deepEqual(free.candidates.map((c) => c.model), ["opencode/b", "opencode/c"]);
+  assert.deepEqual(free.candidates.map((c) => c.active), [false, true]);
+  assert.equal(free.activeLabel, "c");
+  const openrouter = view.rows[1];
+  assert.equal(openrouter.candidates.length, 1);
+  assert.equal(openrouter.candidates[0].label, "z-ai/glm-5.3-flash");
+  assert.equal(openrouter.candidates[0].share, "40%");
+  assert.equal(openrouter.candidates[0].active, true);
+  assert.equal(view.choices.length, 3);
+  assert.equal(view.choices[1].tier, "opencode");
+  assert.equal(view.choices[1].slot, "search");
+  assert.equal(view.choices[1].model, "opencode/c");
+  assert.equal(view.choices[2].tier, "openrouter");
+});
+
+test("slot usage without data is n/d and never throws", () => {
+  const empty = [
+    null,
+    undefined,
+    {},
+    { status: "ok" },
+    { status: "nodata", buckets: [] },
+    { status: "ok", buckets: "broken" },
+    { status: "ok", buckets: [{ key: "search", tiers: null, models: "x" }] },
+  ];
+  for (const bad of empty) {
+    const u = Core.readSlotUsage(bad);
+    assert.equal(Core.slotUsageSummary(u), "n/d");
+    assert.deepEqual(Core.slotBucketsView(u).map((b) => b.share), ["0%", "0%", "0%"]);
+  }
+  assert.equal(Core.slotUsageSummary(Core.parseSlotUsageLines("")), "n/d");
+  assert.equal(Core.slotUsageSummary(Core.parseSlotUsageLines("# nodata")), "n/d");
+  assert.equal(Core.slotUsageSummary(Core.parseSlotUsageLines("garbage")), "n/d");
+  // an ok status with zero tokens still renders n/d, not "0% ..."
+  assert.equal(Core.slotUsageSummary(Core.readSlotUsage({
+    status: "ok", total: 0, buckets: [{ key: "search", tokens: 0 }],
+  })), "n/d");
+});
+
+test("slot helpers: labels, primary slots and short model names", () => {
+  assert.equal(Core.slotBucketLabel("search"), "search/info");
+  assert.equal(Core.slotBucketLabel("coding"), "coding");
+  assert.equal(Core.slotBucketLabel("review"), "code review");
+  assert.equal(Core.slotBucketLabel("nope"), "nope");
+  assert.equal(Core.slotPrimarySlot("search"), "search");
+  assert.equal(Core.slotPrimarySlot("coding"), "coding");
+  assert.equal(Core.slotPrimarySlot("review"), "review");
+  assert.equal(Core.slotPrimarySlot("nope"), "");
+  assert.equal(Core.shortModel("opencode/hy4-flash-free"), "hy4-flash-free");
+  assert.equal(Core.shortModel("openrouter/tencent/hy4-flash"), "tencent/hy4-flash");
+  assert.equal(Core.shortModel("plain"), "plain");
+  assert.equal(Core.shortModel(""), "");
+  assert.equal(Core.slotTierLabel("opencode"), "free OpenCode");
+  assert.equal(Core.slotTierLabel("openrouter"), "OpenRouter");
+  assert.equal(Core.slotTierLabel("x"), "non configurato");
+  assert.deepEqual(Core.SLOT_BUCKETS.map((b) => b.key), ["search", "coding", "review"]);
+  assert.deepEqual(Core.SLOT_BUCKETS[1].slots, ["coding", "coding-fast", "coding-hard"]);
+  assert.deepEqual(Core.SLOT_BUCKETS[2].slots, ["review", "review-final"]);
+});

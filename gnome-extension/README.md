@@ -54,6 +54,21 @@ switches it through `~/.local/bin/oc-tier <next>` when present (symlink +
 `opencode reload`), otherwise flips the symlink and runs `opencode reload`.
 When the routing layout is missing it shows "non configurato" and does nothing.
 
+The **Modelli per slot** submenu shows how the local OpenCode history (token
+usage of every assistant message in `~/.local/share/opencode/opencode.db`,
+read-only) splits across the three routing buckets: `search/info`, `coding`
+(`coding`, `coding-fast`, `coding-hard`) and `code review` (`review`,
+`review-final`). The agent -> slot map is derived from
+`~/.config/opencode/opencode.jsonc` (`"{file:routing/active/<slot>}"`).
+Every bucket opens a submenu with the active free/OpenRouter model and the 2
+most used models per tier; clicking one runs
+`tools/slot-usage.py set <tier> <slot> <model>`, which writes only the slot
+file and runs `opencode reload` (like `oc-tier`). The report runs in the
+background with a 10 s timeout (`tools/slot-usage.py report --out ~/.config/opencode-tray/slot-usage.json`,
+every 60 s and each time the menu opens), the cache is re-read only when its
+mtime+size changes, and the shell is never blocked (>200 ms); with no database or no routing layout the row
+shows `n/d`.
+
 ## Files written
 
 | File | Content |

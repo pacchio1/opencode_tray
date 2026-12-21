@@ -31,6 +31,12 @@ const SETTINGS_FILE = CONFIG_DIR + '/settings.json';
 const TOTALS_FILE = CONFIG_DIR + '/cost-totals.json';
 const BASE_FILE = CONFIG_DIR + '/cost-base.json';
 const REPORT_FILE = CONFIG_DIR + '/cost-report.txt';
+const SLOT_USAGE_FILE = CONFIG_DIR + '/slot-usage.json';
+// Cache older than this triggers a background refresh (slot-usage.py report,
+// ~0.4 s of python): the menu opening forces a fresh report anyway.
+const SLOT_USAGE_REFRESH_MS = 60000;
+// Never spawn the helper more often than this.
+const SLOT_USAGE_SPAWN_MS = 5000;
 const LOG_FILE = CONFIG_DIR + '/tray.log';
 const AUTOSTART_FILE = GLib.get_home_dir() + '/.config/autostart/opencode-tray.desktop';
 
@@ -140,6 +146,39 @@ function routingPaths() {
         activeLink: routingDir + '/active',
         ocTierScript: home + '/.local/bin/oc-tier',
     };
+}
+
+// Cache signature (mtime + size) of a file: cheap stat, no content read.
+function fileCacheStamp(path) {
+    try {
+        const file = Gio.File.new_for_path(path);
+        if (!file.query_exists(null)) return null;
+        const info = file.query_info('time::modified,time::modified-usec,standard::size',
+            Gio.FileQueryInfoFlags.NONE, null);
+        const sec = Number(info.get_attribute_uint64('time::modified'));
+        const usec = Number(info.get_attribute_uint32('time::modified-usec'));
+        const mtimeMs = sec * 1000 + Math.floor(usec / 1000);
+        const size = Number(info.get_attribute_uint64('standard::size'));
+        return {mtimeMs, size, sig: `${sec}.${usec}:${size}`};
+    } catch (_e) {
+        return null;
+    }
+}
+
+// Same env overrides as tools/slot-usage.py: without a local OpenCode DB and
+// a routing layout there is nothing to measure, so no helper is spawned.
+function slotUsageAvailable() {
+    const home = GLib.get_home_dir();
+    const db = GLib.getenv('OPENCODE_TRAY_DB') ||
+        `${home}/.local/share/opencode/opencode.db`;
+    const routing = GLib.getenv('OPENCODE_TRAY_ROUTING') ||
+        `${home}/.config/opencode/routing`;
+    try {
+        return Gio.File.new_for_path(db).query_exists(null) &&
+            Gio.File.new_for_path(routing).query_exists(null);
+    } catch (_e) {
+        return false;
+    }
 }
 
 function readTier() {
@@ -295,6 +334,22 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         });
         this.menu.addMenuItem(this._tierItem);
 
+        // "Modelli per slot": usage share per bucket from the local OpenCode
+        // history, with the 2 most used models per tier as clickable choices.
+        this._slotsItem = new PopupMenu.PopupSubMenuMenuItem('Modelli per slot: n/d');
+        this.menu.addMenuItem(this._slotsItem);
+        this._slotUsageKey = '';
+        this._slotUsageSpawnAt = 0;
+        this._slotUsageLogged = false;
+        // Recompute the usage every time the menu is opened (fresh numbers,
+        // no blocking: the helper runs in background and the poll updates).
+        if (typeof this.menu.connect === 'function') {
+            this.menu.connect('open-state-changed', (_menu, open) => {
+                if (!open) return;
+                this._refreshSlotUsage(true);
+            });
+        }
+
         this._balloonItem = new PopupMenu.PopupSwitchMenuItem(
             'Popup di notifica', !!this._settings.balloon);
         this._balloonItem.connect('toggled', (_i, v) => this._setOpt('balloon', v));
@@ -386,6 +441,76 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         toggleTier(this._tier);
     }
 
+    // Spawns the helper in the background (never blocks the shell) when the
+    // cache is missing or older than SLOT_USAGE_REFRESH_MS.
+    _refreshSlotUsage(force) {
+        if (!slotUsageAvailable()) return;
+        const now = Date.now();
+        const stamp = fileCacheStamp(SLOT_USAGE_FILE);
+        const stale = !stamp || (now - stamp.mtimeMs) > SLOT_USAGE_REFRESH_MS;
+        if (!stale && !force) return;
+        if ((now - this._slotUsageSpawnAt) < SLOT_USAGE_SPAWN_MS) return;
+        this._slotUsageSpawnAt = now;
+        try {
+            const helper = shellQuote(this._ext.path + '/tools/slot-usage.py');
+            GLib.spawn_command_line_async(
+                `timeout 10s python3 ${helper} report --out ${shellQuote(SLOT_USAGE_FILE)}`);
+            if (!this._slotUsageLogged) {
+                this._slotUsageLogged = true;
+                appendLog('slot usage: report in background');
+            }
+        } catch (e) {
+            logError('slot usage report', e);
+        }
+    }
+
+    _setSlot(tier, slot, model) {
+        if (!tier || !slot || !model) return;
+        try {
+            const helper = shellQuote(this._ext.path + '/tools/slot-usage.py');
+            GLib.spawn_command_line_async(
+                `timeout 30s python3 ${helper} set ${shellQuote(tier)} ${shellQuote(slot)} ${shellQuote(model)}` +
+                ` && timeout 10s python3 ${helper} report --out ${shellQuote(SLOT_USAGE_FILE)}`);
+            this._slotUsageSpawnAt = Date.now();
+            appendLog(`slot ${slot} (${tier}) -> ${model}`);
+        } catch (e) {
+            logError('slot set', e);
+        }
+    }
+
+    _buildSlotMenu() {
+        const stamp = fileCacheStamp(SLOT_USAGE_FILE);
+        const key = stamp ? stamp.sig : '';
+        if (key === this._slotUsageKey) return;
+        this._slotUsageKey = key;
+        const raw = stamp ? (readJson(SLOT_USAGE_FILE) || {}) : {};
+
+        const usage = Core.readSlotUsage(raw);
+        this._slotsItem.label.text = `Modelli per slot: ${Core.slotUsageSummary(usage)}`;
+        this._slotsItem.menu.removeAll();
+        for (const bucket of Core.slotBucketsView(usage)) {
+            const sub = new PopupMenu.PopupSubMenuMenuItem(`${bucket.label} ${bucket.share}`);
+            for (const row of bucket.rows) {
+                sub.menu.addMenuItem(new PopupMenu.PopupMenuItem(
+                    `${row.tierLabel}: ${row.activeLabel}`, {reactive: false}));
+            }
+            sub.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+            for (const row of bucket.rows) {
+                for (const cand of row.candidates) {
+                    const it = new PopupMenu.PopupMenuItem(
+                        `${row.tierLabel}: ${cand.label} (${cand.share})`);
+                    it.setOrnament(cand.active
+                        ? PopupMenu.Ornament.CHECK
+                        : PopupMenu.Ornament.NONE);
+                    it.connect('activate',
+                        () => this._setSlot(row.tier, bucket.primary, cand.model));
+                    sub.menu.addMenuItem(it);
+                }
+            }
+            this._slotsItem.menu.addMenuItem(sub);
+        }
+    }
+
     // Same meaning as the Windows Startup shortcut: presence of the .desktop
     // file starts the listener with the session.
     _syncAutostart(on) {
@@ -462,6 +587,8 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
             Date.now(), this._settings.heartbeatTimeoutSec);
         this._applyAggregate(agg.state, agg.reason);
         this._refreshMenu();
+        this._refreshSlotUsage(false);
+        this._buildSlotMenu();
     }
 
     _applyAggregate(state, reason) {

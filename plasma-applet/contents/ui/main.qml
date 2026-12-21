@@ -33,6 +33,10 @@ PlasmoidItem {
     property string tier: ""
     property string tierLabel: "non configurato"
     property bool tierAvailable: false
+    property string slotUsageLine: "n/d"
+    property var slotBuckets: []
+    property string slotUsageStamp: ""
+    property double lastSlotUsageAt: 0
 
     // ---- runtime ----
     property string home: ""
@@ -66,10 +70,13 @@ PlasmoidItem {
         tier: root.tier
         tierLabel: root.tierLabel
         tierAvailable: root.tierAvailable
+        slotUsageLine: root.slotUsageLine
+        slotBuckets: root.slotBuckets
 
         onResetRequested: root.resetCosts()
         onInfoRequested: root.infoCosts()
         onTierToggleRequested: function (freeTier) { root.toggleTier(freeTier); }
+        onSlotModelRequested: function (tier, slot, model) { root.setSlotModel(tier, slot, model); }
         onOptionChanged: function (key, value) { root.setOption(key, value); }
         onOpenFolderRequested: function (which) { root.openFolder(which); }
         onExitRequested: root.exitApplet()
@@ -180,9 +187,50 @@ PlasmoidItem {
         });
     }
 
+    function slotUsageScript() {
+        return Tray.fileUrlToPath(Qt.resolvedUrl("../scripts/slot-usage.py"));
+    }
+
+    // "Modelli per slot": il report gira in background (executable DataSource)
+    // al massimo ogni 30 s e all'apertura del popup; il menu legge il JSON.
+    function refreshSlotUsage() {
+        if (!root.controller) return;
+        const now = Date.now();
+        if (now - root.lastSlotUsageAt < 30000) return;
+        root.lastSlotUsageAt = now;
+        io.run(root.controller.slotRefreshCommand(root.slotUsageScript()), function () {
+            io.run(root.controller.slotStampCommand(), function (stampText) {
+                const stamp = String(stampText).trim();
+                if (stamp && stamp === root.slotUsageStamp) return;
+                readText(root.controller.slotUsageFile(), function (text) {
+                    root.slotUsageStamp = stamp;
+                    root.controller.applySlotUsageText(text);
+                    root.slotUsageLine = root.controller.slotUsageSummary();
+                    root.slotBuckets = root.controller.slotBuckets();
+                });
+            });
+        });
+    }
+
+    function setSlotModel(tier, slot, model) {
+        if (!root.controller) return;
+        io.run(root.controller.slotSetCommand(root.slotUsageScript(), tier, slot, model), function () {
+            root.lastSlotUsageAt = 0;
+            root.refreshSlotUsage();
+        });
+    }
+
+    onExpandedChanged: {
+        if (expanded) {
+            root.lastSlotUsageAt = 0;
+            root.refreshSlotUsage();
+        }
+    }
+
     function poll() {
         if (!root.controller) return;
         root.refreshTier();
+        root.refreshSlotUsage();
         readText(root.paths.stateFile, function (text) {
             const out = root.controller.applyStateText(text);
             root.refreshView(out.view);

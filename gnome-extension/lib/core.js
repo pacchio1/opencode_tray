@@ -877,3 +877,303 @@ export function readStatePayload(data) {
     receivedAt: toLong(d.receivedAt),
   };
 }
+
+// ------------------------------------------------------- slot model usage
+//
+// "Modelli per slot": share of the local OpenCode history per routing slot.
+// The heavy lifting (SQLite + opencode.jsonc) is done by
+// gnome-extension/tools/slot-usage.py; this section only normalizes its JSON
+// cache and its pipe lines, so Node and the QML engine can test the same code.
+
+export const SLOT_BUCKETS = Object.freeze([
+  Object.freeze({ key: "search", label: "search/info", slots: Object.freeze(["search"]) }),
+  Object.freeze({ key: "coding", label: "coding", slots: Object.freeze(["coding", "coding-fast", "coding-hard"]) }),
+  Object.freeze({ key: "review", label: "code review", slots: Object.freeze(["review", "review-final"]) }),
+]);
+
+export const SLOT_TIERS = Object.freeze(["opencode", "openrouter"]);
+
+export function slotTierLabel(tier) {
+  if (tier === "opencode") return "free OpenCode";
+  if (tier === "openrouter") return "OpenRouter";
+  return "non configurato";
+}
+
+// "opencode/hy4-flash-free" -> "hy4-flash-free";
+// "openrouter/tencent/hy4-flash" -> "tencent/hy4-flash".
+export function shortModel(model) {
+  const s = String(model ?? "");
+  for (const tier of SLOT_TIERS) {
+    if (s.indexOf(tier + "/") === 0) return s.substring(tier.length + 1);
+  }
+  return s;
+}
+
+export function slotBucketLabel(key) {
+  for (const b of SLOT_BUCKETS) if (b.key === key) return b.label;
+  return String(key ?? "");
+}
+
+// Slot written when a bucket candidate is picked (coding-fast/hard stay as
+// fallbacks, exactly as documented in docs/specs/slot-model-usage.md).
+export function slotPrimarySlot(key) {
+  for (const b of SLOT_BUCKETS) if (b.key === key) return b.slots[0];
+  return "";
+}
+
+export function emptySlotUsage() {
+  return {
+    status: "nodata",
+    total: 0,
+    buckets: [],
+    active: { opencode: {}, openrouter: {} },
+    other: [],
+  };
+}
+
+function normalizeSlots(list) {
+  const out = [];
+  for (const s of Array.isArray(list) ? list : []) {
+    if (!s || !s.slot) continue;
+    out.push({ slot: String(s.slot), tokens: Number(s.tokens) || 0 });
+  }
+  return out;
+}
+
+// One entry per model string, tokens summed, biggest first (ties by name).
+function normalizeModels(list) {
+  const seen = new Map();
+  const out = [];
+  for (const m of Array.isArray(list) ? list : []) {
+    if (!m || !m.model) continue;
+    const key = String(m.model);
+    const cur = seen.get(key);
+    if (cur) {
+      cur.tokens += Number(m.tokens) || 0;
+      continue;
+    }
+    const rec = { model: key, tokens: Number(m.tokens) || 0 };
+    seen.set(key, rec);
+    out.push(rec);
+  }
+  out.sort((a, b) => (b.tokens - a.tokens) || (a.model < b.model ? -1 : 1));
+  return out;
+}
+
+// JSON cache written by `slot-usage.py report --out` -> normalized view.
+// Anything missing or malformed becomes "n/d", never an exception.
+export function readSlotUsage(obj) {
+  const o = obj && typeof obj === "object" ? obj : {};
+  if (o.status !== "ok" || !Array.isArray(o.buckets)) return emptySlotUsage();
+
+  const byKey = {};
+  for (const b of o.buckets) {
+    if (b && b.key) byKey[String(b.key)] = b;
+  }
+
+  const buckets = [];
+  for (const def of SLOT_BUCKETS) {
+    const b = byKey[def.key] || {};
+    const tiers = {};
+    for (const tier of SLOT_TIERS) {
+      const src = (b.tiers && b.tiers[tier]) || {};
+      let models = [];
+      for (const m of Array.isArray(b.models) ? b.models : []) {
+        if (m && m.tier === tier) models.push(m);
+      }
+      if (models.length === 0) {
+        for (const s of Array.isArray(src.slots) ? src.slots : []) {
+          for (const m of Array.isArray(s.models) ? s.models : []) models.push(m);
+        }
+      }
+      tiers[tier] = { tokens: Number(src.tokens) || 0, models: normalizeModels(models) };
+    }
+    buckets.push({
+      key: def.key,
+      label: def.label,
+      primary: def.slots[0],
+      tokens: Number(b.tokens) || 0,
+      slots: normalizeSlots(b.slots),
+      tiers,
+    });
+  }
+
+  const active = { opencode: {}, openrouter: {} };
+  for (const tier of SLOT_TIERS) {
+    const src = (o.active && o.active[tier]) || {};
+    for (const slot of Object.keys(src)) active[tier][slot] = String(src[slot] ?? "");
+  }
+
+  return {
+    status: "ok",
+    total: Number(o.total) || 0,
+    buckets,
+    active,
+    other: Array.isArray(o.other) ? o.other : [],
+  };
+}
+
+// Pipe lines from `slot-usage.py report` -> same normalized view.
+export function parseSlotUsageLines(text) {
+  const buckets = {};
+  const active = { opencode: {}, openrouter: {} };
+  const other = [];
+  let total = 0;
+  let seen = false;
+
+  const bucket = (key) => {
+    const name = String(key ?? "");
+    if (buckets[name]) return buckets[name];
+    let label = name;
+    let primary = "";
+    for (const b of SLOT_BUCKETS) {
+      if (b.key === name) {
+        label = b.label;
+        primary = b.slots[0];
+      }
+    }
+    const rec = {
+      key: name,
+      label,
+      primary,
+      tokens: 0,
+      slots: [],
+      tiers: { opencode: { tokens: 0, models: [] }, openrouter: { tokens: 0, models: [] } },
+      models: [],
+    };
+    buckets[name] = rec;
+    return rec;
+  };
+
+  for (const raw of String(text ?? "").split("\n")) {
+    const line = raw.trim();
+    if (!line || line.charAt(0) === "#") continue;
+    const f = line.split("|");
+    if (f[0] === "B") {
+      const b = bucket(f[1]);
+      b.tokens = Number(f[2]) || 0;
+      total += b.tokens;
+      seen = true;
+    } else if (f[0] === "U") {
+      bucket(f[1]).slots.push({ slot: String(f[2] ?? ""), tokens: Number(f[3]) || 0 });
+    } else if (f[0] === "T") {
+      const b = bucket(f[1]);
+      const tier = String(f[2] ?? "");
+      if (b.tiers[tier]) b.tiers[tier].tokens = Number(f[3]) || 0;
+    } else if (f[0] === "M") {
+      bucket(f[1]).models.push({
+        slot: String(f[2] ?? ""),
+        tier: String(f[3] ?? ""),
+        model: String(f[4] ?? ""),
+        tokens: Number(f[5]) || 0,
+      });
+    } else if (f[0] === "S") {
+      const tier = String(f[1] ?? "");
+      if (active[tier]) active[tier][String(f[2] ?? "")] = String(f[3] ?? "");
+    } else if (f[0] === "O") {
+      other.push({ agent: String(f[1] ?? ""), tokens: Number(f[2]) || 0 });
+    }
+  }
+  if (!seen) return emptySlotUsage();
+
+  const out = [];
+  for (const def of SLOT_BUCKETS) {
+    const b = buckets[def.key];
+    if (!b) {
+      out.push({ key: def.key, label: def.label, tokens: 0, slots: [], tiers: {}, models: [] });
+      continue;
+    }
+    out.push(b);
+  }
+  return readSlotUsage({ status: "ok", total, buckets: out, active, other });
+}
+
+// "60% search/info · 35% coding · 5% code review" (or "n/d").
+export function slotUsageSummary(usage) {
+  const u = usage && usage.status === "ok" ? usage : null;
+  if (!u || u.total <= 0) return "n/d";
+  const parts = [];
+  for (const b of u.buckets) parts.push(`${pct(b.tokens, u.total)} ${b.label}`);
+  return parts.join(" · ");
+}
+
+// Everything one bucket submenu needs: active model per tier + top candidates.
+export function slotBucketView(usage, key) {
+  const u = usage && usage.status === "ok" ? usage : emptySlotUsage();
+  let bucket = null;
+  for (const b of u.buckets) if (b.key === key) bucket = b;
+  if (!bucket) {
+    let def = null;
+    for (const d of SLOT_BUCKETS) if (d.key === key) def = d;
+    if (!def) return null;
+    bucket = {
+      key: def.key,
+      label: def.label,
+      primary: def.slots[0],
+      tokens: 0,
+      slots: [],
+      tiers: { opencode: { tokens: 0, models: [] }, openrouter: { tokens: 0, models: [] } },
+    };
+  }
+
+  const rows = [];
+  for (const tier of SLOT_TIERS) {
+    const t = bucket.tiers[tier] || { tokens: 0, models: [] };
+    const activeModel = String((u.active[tier] || {})[bucket.primary] ?? "");
+    const candidates = [];
+    for (const m of t.models) {
+      if (candidates.length >= 2) break;
+      candidates.push({
+        model: m.model,
+        label: shortModel(m.model),
+        share: pct(m.tokens, bucket.tokens),
+        active: m.model === activeModel,
+      });
+    }
+    rows.push({
+      tier,
+      tierLabel: slotTierLabel(tier),
+      activeModel,
+      activeLabel: activeModel ? shortModel(activeModel) : "non impostato",
+      candidates,
+    });
+  }
+
+  // Flat views for QML (no nested modelData shadowing): one line per tier
+  // with the active model, one entry per clickable candidate.
+  const activeLines = [];
+  const choices = [];
+  for (const row of rows) {
+    activeLines.push(`${row.tierLabel}: ${row.activeLabel}`);
+    for (const c of row.candidates) {
+      choices.push({
+        tier: row.tier,
+        slot: bucket.primary,
+        model: c.model,
+        label: `${row.tierLabel}: ${c.label} (${c.share})`,
+        active: c.active,
+      });
+    }
+  }
+
+  return {
+    key: bucket.key,
+    label: bucket.label,
+    primary: bucket.primary,
+    tokens: bucket.tokens,
+    share: pct(bucket.tokens, u.total),
+    rows,
+    activeLines,
+    choices,
+  };
+}
+
+export function slotBucketsView(usage) {
+  const u = usage && usage.status === "ok" ? usage : emptySlotUsage();
+  const out = [];
+  for (const def of SLOT_BUCKETS) {
+    const view = slotBucketView(u, def.key);
+    if (view) out.push(view);
+  }
+  return out;
+}

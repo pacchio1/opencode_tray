@@ -53,6 +53,13 @@ function fileObject(p) {
       return {
         get_attribute_uint64(name) {
           if (name === "time::modified") return Math.floor(stat.mtimeMs / 1000);
+          if (name === "standard::size") return stat.size;
+          return 0;
+        },
+        get_attribute_uint32(name) {
+          if (name === "time::modified-usec") {
+            return (Math.floor(stat.mtimeMs) % 1000) * 1000;
+          }
           return 0;
         },
         get_symlink_target() {
