@@ -221,6 +221,8 @@ TestCase {
         verify(cmd.indexOf("'openrouter'") !== -1);
         verify(cmd.indexOf("ln -sfn") !== -1);
         verify(cmd.indexOf("opencode reload") !== -1);
+        verify(cmd.indexOf(".opencode/bin") !== -1);
+        verify(cmd.indexOf("export PATH=") !== -1);
 
         controller.applyTierText("free");
         compare(controller.tier, "free");

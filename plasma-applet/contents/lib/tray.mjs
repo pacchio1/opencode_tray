@@ -69,8 +69,12 @@ export function setTierCommand(paths, tier) {
   const target = Core.tierFromLink(tier);
   if (!target) return "true";
   const nextDir = paths.routingDir + "/" + target;
+  // Plasma's PATH lacks the user bins where opencode/oc-tier live: add them
+  // or oc-tier flips the symlink without being able to reload OpenCode.
+  const userBins = paths.home + "/.opencode/bin:" + paths.home + "/.local/bin";
   const inner = [
     `[ -d ${shellQuote(nextDir)} ] || exit 1;`,
+    `export PATH=${shellQuote(userBins)}:"$PATH";`,
     `if [ -x ${shellQuote(paths.ocTierScript)} ]; then ${shellQuote(paths.ocTierScript)} ${shellQuote(target)};`,
     `else ln -sfn ${shellQuote(target)} ${shellQuote(paths.activeTierLink)} &&`,
     `(command -v opencode >/dev/null 2>&1 && opencode reload || true); fi`,

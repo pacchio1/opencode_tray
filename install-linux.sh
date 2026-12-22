@@ -203,7 +203,7 @@ else
   "flash": false,
   "heartbeatTimeoutSec": 25,
   "startWithSession": $([ "$NO_AUTOSTART" -eq 1 ] && echo false || echo true),
-  "position": "right"
+  "position": "right-right"
 }
 EOF
     echo "[install] Impostazioni: $SETTINGS_FILE"

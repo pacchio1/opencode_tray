@@ -45,7 +45,7 @@ async function loadExtension(t, settings = {}) {
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(
     path.join(configDir, "settings.json"),
-    JSON.stringify({ heartbeatTimeoutSec: 25, position: "right", ...settings }, null, 2)
+    JSON.stringify({ heartbeatTimeoutSec: 25, position: "right-right", ...settings }, null, 2)
   );
 
   process.env.HOME = home;
@@ -230,10 +230,18 @@ test("autostart switch creates and removes the desktop entry", async (t) => {
 });
 
 test("index override from settings is applied at startup", async (t) => {
-  const { indicator } = await loadExtension(t, { position: "left", index: 1 });
+  const { indicator } = await loadExtension(t, { position: "right-left", index: 1 });
   assert.equal(Main.panel.lastAdded.section, "right");
   assert.equal(Main.panel.lastAdded.index, 1);
   assert.equal(Main.panel._rightBox.children[0], indicator);
+});
+
+test("legacy left/right settings keep their right-box slots", async (t) => {
+  const { indicator } = await loadExtension(t, { position: "left" });
+  assert.equal(Main.panel.lastAdded.section, "right");
+  assert.equal(Main.panel.lastAdded.index, 0);
+  assert.equal(indicator._posItems["right-left"].ornament, 1);
+  assert.equal(indicator._posItems["right-right"].ornament, 0);
 });
 
 test("panel position is applied at enable and can be changed live", async (t) => {
@@ -241,10 +249,20 @@ test("panel position is applied at enable and can be changed live", async (t) =>
   assert.equal(Main.panel.lastAdded.section, "right");
   assert.equal(Main.panel.lastAdded.index, 4);
 
-  indicator._moveTo("left");
+  indicator._moveTo("right-left");
   assert.equal(Main.panel._rightBox.children[0], indicator);
-  assert.equal(indicator._posItems.left.ornament, 1); // CHECK
-  assert.equal(indicator._posItems.right.ornament, 0); // NONE
+  assert.equal(indicator._posItems["right-left"].ornament, 1); // CHECK
+  assert.equal(indicator._posItems["right-right"].ornament, 0); // NONE
+
+  indicator._moveTo("left-left");
+  assert.equal(Main.panel._leftBox.children[0], indicator);
+  assert.equal(indicator._posItems["left-left"].ornament, 1);
+  assert.equal(indicator._posItems["right-left"].ornament, 0);
+
+  indicator._moveTo("left-right");
+  assert.equal(Main.panel._leftBox.children.at(-1), indicator);
+  assert.equal(indicator._posItems["left-right"].ornament, 1);
+  assert.equal(indicator._posItems["left-left"].ornament, 0);
 });
 
 test("routing tier menu reads the active symlink and switches between the three tiers", async (t) => {
@@ -270,6 +288,8 @@ test("routing tier menu reads the active symlink and switches between the three 
   assert.equal(GLib.spawned.length, 1);
   assert.match(GLib.spawned[0], /oc-tier/);
   assert.match(GLib.spawned[0], /'openrouter'/);
+  assert.match(GLib.spawned[0], /\.opencode\/bin/);
+  assert.match(GLib.spawned[0], /export PATH=/);
 
   // oc-tier updated the symlink; next poll reflects it
   fs.unlinkSync(path.join(routing, "active"));

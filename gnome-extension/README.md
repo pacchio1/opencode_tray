@@ -42,7 +42,7 @@ the notification area).
 | Notification popup / warning sound | `Main.notify` / `canberra-gtk-play` |
 | Start with Windows | autostart `.desktop` ("Avvia con la sessione") |
 | `--test-attention` etc. | `tools/send-test-state.py` |
-| Panel position | GNOME-only extra (left / center / right) |
+| Panel position | GNOME-only extra (left-left / left-right / center / right-left / right-right) |
 
 Blinking is intentionally not implemented on GNOME: the icon keeps a fixed
 colour (the "flash" switch is kept for menu parity but has no visual effect).

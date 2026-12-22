@@ -33,7 +33,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   flash: false,
   heartbeatTimeoutSec: 25,
   startWithSession: false,
-  position: "right",
+  position: "right-right",
 });
 
 export const SEVERITY = Object.freeze({
@@ -353,6 +353,20 @@ export function instanceKey(path, project) {
 
 // ---------------------------------------------------------------- settings
 
+// Panel positions: <box>-<side> inside the GNOME top bar (left/right of the
+// clock). Legacy "left"/"right" names pointed to the same right-box slots and
+// are normalized so existing settings.json files keep their position.
+export const PANEL_POSITIONS = Object.freeze([
+  "left-left", "left-right", "center", "right-left", "right-right",
+]);
+
+export function normalizePosition(value) {
+  if (PANEL_POSITIONS.includes(value)) return value;
+  if (value === "left") return "right-left";
+  if (value === "right") return "right-right";
+  return "";
+}
+
 export function parseSettings(raw) {
   const s = Object.assign({}, DEFAULT_SETTINGS);
   if (!raw || typeof raw !== "object") return s;
@@ -366,7 +380,8 @@ export function parseSettings(raw) {
   // Linux installer historically wrote startWithSession; accept the
   // Windows name too so one settings file works on both sides.
   s.startWithSession = raw.startWithSession === true || raw.startWithWindows === true;
-  if (["left", "center", "right"].includes(raw.position)) s.position = raw.position;
+  const position = normalizePosition(raw.position);
+  if (position) s.position = position;
   return s;
 }
 

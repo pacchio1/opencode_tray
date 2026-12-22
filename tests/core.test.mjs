@@ -410,6 +410,7 @@ test("parseSettings keeps Windows/Linux keys compatible", () => {
   assert.equal(defaults.port, 47110);
   assert.equal(defaults.heartbeatTimeoutSec, 25);
   assert.equal(defaults.balloon, false);
+  assert.equal(defaults.position, "right-right");
 
   const s = Core.parseSettings({
     port: 5000,
@@ -417,14 +418,21 @@ test("parseSettings keeps Windows/Linux keys compatible", () => {
     sound: true,
     heartbeatTimeoutSec: 10,
     startWithWindows: true,
-    position: "left",
+    position: "left-left",
   });
   assert.equal(s.port, 5000);
   assert.equal(s.balloon, true);
   assert.equal(s.sound, true);
   assert.equal(s.heartbeatTimeoutSec, 10);
   assert.equal(s.startWithSession, true);
-  assert.equal(s.position, "left");
+  assert.equal(s.position, "left-left");
+
+  // legacy names keep their slots in the right box
+  assert.equal(Core.parseSettings({ position: "left" }).position, "right-left");
+  assert.equal(Core.parseSettings({ position: "right" }).position, "right-right");
+  assert.equal(Core.parseSettings({ position: "boh" }).position, "right-right");
+  assert.deepEqual([...Core.PANEL_POSITIONS],
+    ["left-left", "left-right", "center", "right-left", "right-right"]);
 });
 
 test("state labels use the same wording as the Windows menu", () => {

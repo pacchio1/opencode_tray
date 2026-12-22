@@ -77,7 +77,7 @@ cat > "$XDG_CONFIG_HOME/opencode-tray/settings.json" <<'EOF'
   "flash": false,
   "heartbeatTimeoutSec": 25,
   "startWithSession": false,
-  "position": "right"
+  "position": "right-right"
 }
 EOF
 

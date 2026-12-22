@@ -42,17 +42,23 @@ const AUTOSTART_FILE = GLib.get_home_dir() + '/.config/autostart/opencode-tray.d
 // Panel position on the right: 4 = fourth icon from the left.
 const PANEL_INDEX = 4;
 
+// Each position names the panel box (left/right of the clock) and the side
+// inside that box. Legacy "left"/"right" values are mapped by Core.normalizePosition.
 const POSITIONS = {
-    left: {section: 'right', index: 0},
+    'left-left': {section: 'left', index: 0},
+    'left-right': {section: 'left', index: PANEL_INDEX},
     center: {section: 'center', index: 0},
-    right: {section: 'right', index: PANEL_INDEX},
+    'right-left': {section: 'right', index: 0},
+    'right-right': {section: 'right', index: PANEL_INDEX},
 };
+const DEFAULT_POSITION = 'right-right';
 
 // Position from the raw settings: the "index" key overrides the default so
-// the left position is configurable on GNOME too.
+// the index inside any panel box is configurable on GNOME too.
 function positionOf(raw) {
     const s = raw ?? {};
-    const cfg = {...(POSITIONS[s.position] ?? POSITIONS.right)};
+    const key = Core.normalizePosition(s.position) || DEFAULT_POSITION;
+    const cfg = {...(POSITIONS[key] ?? POSITIONS[DEFAULT_POSITION])};
     const index = Number(s.index);
     if (Number.isFinite(index)) cfg.index = Math.max(0, Math.trunc(index));
     return cfg;
@@ -193,8 +199,13 @@ function setTier(tier) {
         appendLog(`tier modelli: manca ${nextDir}`);
         return;
     }
+    // GNOME Shell's PATH does not include the user bins where opencode/oc-tier
+    // live: without them the symlink changes but `opencode reload` never runs
+    // and the server keeps routing the old tier.
+    const userBins = `${GLib.get_home_dir()}/.opencode/bin:${GLib.get_home_dir()}/.local/bin`;
     const inner = [
         `[ -d ${shellQuote(nextDir)} ] || exit 1;`,
+        `export PATH=${shellQuote(userBins)}:"$PATH";`,
         `if [ -x ${shellQuote(paths.ocTierScript)} ]; then ${shellQuote(paths.ocTierScript)} ${shellQuote(target)};`,
         `else ln -sfn ${shellQuote(target)} ${shellQuote(paths.activeLink)} &&`,
         `(command -v opencode >/dev/null 2>&1 && opencode reload || true); fi`,
@@ -320,11 +331,13 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
         this._posItem = new PopupMenu.PopupSubMenuMenuItem('Posizione nel pannello');
         this._posItems = {};
         const posLabels = {
-            left: 'Left',
+            'left-left': 'left-left',
+            'left-right': 'left-right',
             center: 'Center (next to clock)',
-            right: 'Right',
+            'right-left': 'right-left',
+            'right-right': 'right-right',
         };
-        for (const key of ['left', 'center', 'right']) {
+        for (const key of ['left-left', 'left-right', 'center', 'right-left', 'right-right']) {
             const it = new PopupMenu.PopupMenuItem(posLabels[key]);
             it.connect('activate', () => this._moveTo(key));
             this._posItems[key] = it;
@@ -393,7 +406,7 @@ class OpencodeTrayIndicator extends PanelMenu.Button {
     }
 
     _refreshPosition() {
-        const pos = readJson(SETTINGS_FILE)?.position ?? 'right';
+        const pos = Core.normalizePosition(readJson(SETTINGS_FILE)?.position) || DEFAULT_POSITION;
         for (const [key, item] of Object.entries(this._posItems)) {
             item.setOrnament(pos === key
                 ? PopupMenu.Ornament.CHECK
