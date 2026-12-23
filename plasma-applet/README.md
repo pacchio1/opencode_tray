@@ -49,8 +49,8 @@ The **Exit** popup entry removes the widget from the panel
 ## Routing tier
 
 The **Tier modelli** radio entries in the popup select the OpenCode model
-routing tier: free OpenCode (`opencode/*-free`), OpenRouter or complete free (a
-mix of free OpenCode and OpenRouter `:free` models). The applet reads the
+routing tier: solo OpenCode (`opencode/*-free`), OpenRouter or complete free (a
+mix of OpenCode `*-free` and OpenRouter `:free` models). The applet reads the
 symlink `~/.config/opencode/routing/active` (target `opencode`, `openrouter` or
 `free`) and switches it by running `~/.local/bin/oc-tier <tier>` when present
 (symlink + `opencode reload`), otherwise it flips the symlink itself and runs

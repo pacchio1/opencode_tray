@@ -62,7 +62,7 @@ export function readTierCommand(activeTierLink) {
   return "bash -c " + shellQuote("readlink " + shellQuote(activeTierLink) + " 2>/dev/null || true");
 }
 
-// Switches the OpenCode routing tier (free OpenCode / OpenRouter / complete free).
+// Switches the OpenCode routing tier (solo OpenCode / OpenRouter / complete free).
 // Uses ~/.local/bin/oc-tier (symlink + opencode reload) when executable;
 // otherwise flips the symlink itself and calls `opencode reload`.
 export function setTierCommand(paths, tier) {

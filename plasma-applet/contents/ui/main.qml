@@ -162,7 +162,7 @@ PlasmoidItem {
         root.instanceLabels = view.instances;
     }
 
-    // Routing tier (free OpenCode / OpenRouter / complete free): symlink
+    // Routing tier (solo OpenCode / OpenRouter / complete free): symlink
     // target under ~/.config/opencode/routing/active. Refreshed on init and
     // every poll so a switch made from the terminal (oc-tier) is reflected too.
     function refreshTier() {

@@ -48,8 +48,8 @@ Blinking is intentionally not implemented on GNOME: the icon keeps a fixed
 colour (the "flash" switch is kept for menu parity but has no visual effect).
 
 The **Tier modelli** menu lists the three OpenCode routing tiers as radio
-entries: free OpenCode (`opencode/*-free`), OpenRouter and complete free (a mix
-of free OpenCode and OpenRouter `:free` models). It reads the symlink
+entries: solo OpenCode (`opencode/*-free`), OpenRouter and complete free (a mix
+of OpenCode `*-free` and OpenRouter `:free` models). It reads the symlink
 `~/.config/opencode/routing/active` (target `opencode`, `openrouter` or `free`)
 and switches it through `~/.local/bin/oc-tier <tier>` when present (symlink +
 `opencode reload`), otherwise flips the symlink and runs `opencode reload`.
@@ -75,7 +75,7 @@ The same report reads `session_v2(id, agent, model)` from the DB and caches
 buckets of its live, non-idle sessions before the activity, for example
 `proj - sta lavorando (coding · modello)`. While the menu is open the instance
 labels can refresh; only the bucket submenus wait for the menu to close.
-Every bucket submenu shows only the active model per tier (free OpenCode,
+Every bucket submenu shows only the active model per tier (solo OpenCode,
 OpenRouter, complete free) as plain lines. The
 `tools/slot-usage.py set <tier> <slot> <model>` command (writes only the slot
 file and runs `opencode reload`, like `oc-tier`) remains available from the CLI. The report runs in the

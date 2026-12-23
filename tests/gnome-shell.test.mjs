@@ -278,7 +278,7 @@ test("routing tier menu reads the active symlink and switches between the three 
     fs.mkdirSync(path.join(routing, tier), { recursive: true });
   fs.symlinkSync("opencode", path.join(routing, "active"));
   GLib.runTimeouts();
-  assert.equal(indicator._tierItem.label.text, "Tier modelli: free OpenCode");
+  assert.equal(indicator._tierItem.label.text, "Tier modelli: solo OpenCode");
   assert.equal(indicator._tierItems.opencode.ornament, 1); // CHECK
   assert.equal(indicator._tierItems.openrouter.ornament, 0); // NONE
   assert.equal(indicator._tierItems.free.ornament, 0);
@@ -395,7 +395,7 @@ test("Modelli per slot: usage summary and bucket submenus with the active model 
   // only the 3 default lines: active model per tier, no separator, no
   // alternative candidates (nothing clickable)
   assert.equal(search.length, 3);
-  assert.equal(search[0].label.text, "free OpenCode: hy4-flash-free");
+  assert.equal(search[0].label.text, "solo OpenCode: hy4-flash-free");
   assert.equal(search[1].label.text, "OpenRouter: tencent/hy4-flash");
   assert.equal(search[2].label.text, "complete free: subq-savant-1.4-free");
   assert.deepEqual(search.map((c) => c.ornament), [0, 0, 0]);
@@ -404,7 +404,7 @@ test("Modelli per slot: usage summary and bucket submenus with the active model 
   assert.equal(GLib.spawned.length, 0);
 
   const codingIds = buckets[1].menu.items;
-  assert.equal(codingIds[0].label.text, "free OpenCode: non impostato");
+  assert.equal(codingIds[0].label.text, "solo OpenCode: non impostato");
   // empty bucket: still the 3 plain lines, nothing to click
   GLib.clearSpawned();
   for (const item of buckets[2].menu.items) item.activate();

@@ -47,7 +47,7 @@ test("report: 60/35/5 bucket shares, top-2 per tier and active slots", { skip: !
   const sum = buckets.reduce((n, l) => n + Number(l.split("|")[3]), 0);
   assert.ok(Math.abs(sum - 100) <= 1, `sum ${sum}`);
 
-  // top 2 per tier (free OpenCode): the 3rd model is not emitted
+  // top 2 per tier (solo OpenCode): the 3rd model is not emitted
   const free = lines.filter((l) => l.startsWith("M|search|search|opencode|"));
   assert.deepEqual(free, [
     "M|search|search|opencode|opencode/hy4-flash-free|600|50",

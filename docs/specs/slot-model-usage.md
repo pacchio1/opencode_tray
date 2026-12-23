@@ -3,7 +3,7 @@
 /goal Il tray (GNOME + KDE) mostra nel menu la sezione "Modelli per slot" con la
 percentuale d'uso reale dei bucket **search**, **coding**, **code review**
 (dallo storico locale di OpenCode) e, per ogni bucket, un sottomenu con il
-modello attivo dei tre tier di routing (free OpenCode / OpenRouter / complete
+modello attivo dei tre tier di routing (solo OpenCode / OpenRouter / complete
 free) e i 2 modelli più usati per i due tier provider; il clic su un modello
 scrive lo slot di routing del tier corrispondente e ricarica OpenCode.
 
@@ -154,7 +154,7 @@ direttamente nel menu del tray: `search 60%`, `coding 35%`,
 `code review 5%`. Niente sottomenu annidati: GNOME Shell tiene
 un solo sottomenu aperto per menu top-level (`PopupMenu._setOpenedSubMenu`
 chiude il padre quando se ne apre uno interno). Ogni sottomenu contiene:
-modello free OpenCode attivo, modello OpenRouter attivo e modello complete
+modello solo OpenCode attivo, modello OpenRouter attivo e modello complete
 free attivo (righe non interattive, senza spunta) e, dopo un separatore, fino
 a 2 candidati alternativi per i tier provider: il modello attivo non è mai
 ripetuto come candidato. Il clic chiama

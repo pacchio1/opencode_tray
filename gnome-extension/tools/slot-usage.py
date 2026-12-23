@@ -46,7 +46,7 @@ for _key, _label, _slots in BUCKETS:
         SLOT_BUCKET[_slot] = _key
 
 # Tier di routing: cartelle sotto routing/ e target ammessi per il symlink
-# active. "free" è il profilo complete free (modelli free OpenCode + OpenRouter
+# active. "free" è il profilo complete free (modelli free di OpenCode + OpenRouter
 # :free): non è un provider, i suoi modelli arrivano da opencode o openrouter.
 ROUTING_TIERS = ("opencode", "openrouter", "free")
 # Origine del provider usata per attribuire i token dello storico.

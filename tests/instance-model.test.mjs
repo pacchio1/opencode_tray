@@ -124,7 +124,7 @@ test("OpenRouter routing prefix is normalized in labels and active lines", () =>
     sessions: {}, other: [],
   });
   const view = Core.slotBucketView(usage, "search");
-  assert.equal(view.activeLines[0], "free OpenCode: hy4-flash-free");
+  assert.equal(view.activeLines[0], "solo OpenCode: hy4-flash-free");
   assert.equal(view.activeLines[1], "OpenRouter: tencent/hy4-flash");
   // the active models are plain lines, never repeated as clickable choices
   assert.deepEqual(view.choices, []);

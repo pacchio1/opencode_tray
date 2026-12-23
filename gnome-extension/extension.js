@@ -132,7 +132,7 @@ function appendLog(message) {
     }
 }
 
-// --- OpenCode routing tier (free OpenCode / OpenRouter / complete free) ---
+// --- OpenCode routing tier (solo OpenCode / OpenRouter / complete free) ---
 // Reads ~/.config/opencode/routing/active (symlink to "opencode",
 // "openrouter" or "free", as maintained by oc-tier). Empty when not configured.
 function routingPaths() {

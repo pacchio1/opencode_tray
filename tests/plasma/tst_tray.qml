@@ -215,7 +215,7 @@ TestCase {
         controller.applyTierText("/home/user/.config/opencode/routing/opencode\n");
         compare(controller.tier, "opencode");
         compare(controller.tierConfigured(), true);
-        compare(controller.tierLabel(), "free OpenCode");
+        compare(controller.tierLabel(), "solo OpenCode");
         let cmd = controller.tierSetCommand("openrouter");
         verify(cmd.indexOf("/home/user/.local/bin/oc-tier") !== -1);
         verify(cmd.indexOf("'openrouter'") !== -1);
@@ -261,7 +261,7 @@ TestCase {
         tryVerify(function () { return link !== null; }, 3000);
         controller.applyTierText(link);
         compare(controller.tier, "opencode");
-        compare(controller.tierLabel(), "free OpenCode");
+        compare(controller.tierLabel(), "solo OpenCode");
 
         let switched = false;
         io.run(controller.tierSetCommand("openrouter"), function () { switched = true; });
@@ -337,11 +337,11 @@ TestCase {
         compare(buckets.length, 3);
         compare(buckets[0].key, "search");
         compare(buckets[0].share, "60%");
-        compare(buckets[0].activeLines[0], "free OpenCode: hy4-flash-free");
+        compare(buckets[0].activeLines[0], "solo OpenCode: hy4-flash-free");
         compare(buckets[0].activeLines.length, 3);
         compare(buckets[0].activeLines[2], "complete free: non impostato");
         compare(buckets[0].choices.length, 1);
-        compare(buckets[0].choices[0].label, "free OpenCode: minimax-m3.1-flash-free (25%)");
+        compare(buckets[0].choices[0].label, "solo OpenCode: minimax-m3.1-flash-free (25%)");
         compare(buckets[0].choices[0].tier, "opencode");
         compare(buckets[0].choices[0].slot, "search");
 

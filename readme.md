@@ -60,7 +60,7 @@ Left-click the icon for the menu:
 | --- | --- |
 | `tempo: …` | share of time: thinking / shell commands / edits (waiting time excluded; tiny slices show `<1%`) |
 | `OpenCode instances (N)` | live non-idle projects only, with the active routing bucket (`search`, `coding`, `code review`) of their live sessions |
-| `Tier modelli: …` | selects the OpenCode routing tier among free OpenCode (`opencode`), OpenRouter (`openrouter`) and complete free (`free`), via `~/.config/opencode/routing/active`; disabled if the routing layout is missing |
+| `Tier modelli: …` | selects the OpenCode routing tier among solo OpenCode (`opencode`), OpenRouter (`openrouter`) and complete free (`free`), via `~/.config/opencode/routing/active`; disabled if the routing layout is missing |
 | `Modelli per slot: …` | usage share of `search`, `coding`, `code review` from the local OpenCode history (tokens, all history); submenu per bucket with only the active model per tier as plain lines (no clickable alternatives) (GNOME/KDE; Windows shows no row yet) |
 | `Notification popup` / `Warning sound` / `Blinking icon` | off by default |
 | `Start with Windows/session` | toggle autostart |

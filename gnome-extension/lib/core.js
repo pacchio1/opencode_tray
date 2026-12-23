@@ -48,7 +48,7 @@ export const SEVERITY = Object.freeze({
 
 // OpenCode routing tier set by the symlink ~/.config/opencode/routing/active.
 // "opencode" = free models (-free), "openrouter" = user's OpenRouter models,
-// "free" = complete free (free OpenCode + OpenRouter :free models).
+// "free" = complete free (OpenCode free models + OpenRouter :free models).
 export const TIER_OPENCODE = "opencode";
 export const TIER_OPENROUTER = "openrouter";
 export const TIER_COMPLETE_FREE = "free";
@@ -74,7 +74,7 @@ export function nextTier(tier) {
 
 export function tierLabel(tier) {
   const current = tierFromLink(tier);
-  if (current === TIER_OPENCODE) return "free OpenCode";
+  if (current === TIER_OPENCODE) return "solo OpenCode";
   if (current === TIER_OPENROUTER) return "OpenRouter";
   if (current === TIER_COMPLETE_FREE) return "complete free";
   return "non configurato";
@@ -972,7 +972,7 @@ export const PROVIDER_TIERS = Object.freeze(["opencode", "openrouter"]);
 export const SLOT_TIERS = Object.freeze(PROVIDER_TIERS.concat(["free"]));
 
 export function slotTierLabel(tier) {
-  if (tier === "opencode") return "free OpenCode";
+  if (tier === "opencode") return "solo OpenCode";
   if (tier === "openrouter") return "OpenRouter";
   if (tier === "free") return "complete free";
   return "non configurato";

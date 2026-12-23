@@ -457,7 +457,7 @@ test("routing tier helpers normalize the active symlink target", () => {
   assert.equal(Core.nextTier("openrouter"), "free");
   assert.equal(Core.nextTier("free"), "opencode");
   assert.equal(Core.nextTier(""), "");
-  assert.equal(Core.tierLabel("opencode"), "free OpenCode");
+  assert.equal(Core.tierLabel("opencode"), "solo OpenCode");
   assert.equal(Core.tierLabel("openrouter"), "OpenRouter");
   assert.equal(Core.tierLabel("free"), "complete free");
   assert.equal(Core.tierLabel(""), "non configurato");
@@ -478,7 +478,7 @@ test("slot usage summary uses bucket order and <1% for tiny shares", () => {
   assert.equal(Core.slotUsageSummary(u), "100% search · <1% coding · <1% code review");
   const view = Core.slotBucketView(u, "search");
   assert.equal(view.share, "100%");
-  assert.equal(view.rows[0].tierLabel, "free OpenCode");
+  assert.equal(view.rows[0].tierLabel, "solo OpenCode");
   assert.equal(view.rows[0].activeLabel, "hy4-flash-free");
   // the active model is the plain line above, never repeated as a choice
   assert.equal(view.rows[0].candidates.length, 0);
@@ -488,7 +488,7 @@ test("slot usage summary uses bucket order and <1% for tiny shares", () => {
   assert.equal(view.rows[2].activeLabel, "non impostato");
   assert.equal(Core.slotTierLabel("free"), "complete free");
   assert.deepEqual(view.activeLines,
-    ["free OpenCode: hy4-flash-free", "OpenRouter: non impostato",
+    ["solo OpenCode: hy4-flash-free", "OpenRouter: non impostato",
       "complete free: non impostato"]);
   assert.deepEqual(view.choices, []);
 });
@@ -614,7 +614,7 @@ test("slot helpers: labels, primary slots and short model names", () => {
   assert.equal(Core.shortModel("openrouter/tencent/hy4-flash"), "tencent/hy4-flash");
   assert.equal(Core.shortModel("plain"), "plain");
   assert.equal(Core.shortModel(""), "");
-  assert.equal(Core.slotTierLabel("opencode"), "free OpenCode");
+  assert.equal(Core.slotTierLabel("opencode"), "solo OpenCode");
   assert.equal(Core.slotTierLabel("openrouter"), "OpenRouter");
   assert.equal(Core.slotTierLabel("x"), "non configurato");
   assert.deepEqual(Core.SLOT_BUCKETS.map((b) => b.key), ["search", "coding", "review"]);
